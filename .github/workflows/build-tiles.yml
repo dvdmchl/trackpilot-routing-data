@@ -1,0 +1,121 @@
+# Builds the Valhalla routing tiles of TrackPilot's offline regions and publishes them (trackpilot-android #88,
+# ADR-0011). Each build is a dated release with the tile extract `valhalla_tiles.tar`; the release `manifest` holds
+# `manifest.json`, which the app reads from
+# https://github.com/<owner>/<repo>/releases/download/manifest/manifest.json
+#
+# Source of truth: tools/routing-data/ in trackpilot-android. Copy changes from there.
+name: Build routing tiles
+
+on:
+  schedule:
+    # Weekly, Monday 03:17 UTC (Geofabrik publishes the daily extracts overnight).
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-tiles
+  cancel-in-progress: false
+
+env:
+  # The Valhalla that builds the tiles. Upgrade only together with valhalla-mobile in the app (ADR-0011: valhalla-mobile
+  # 0.6.6 reads tiles of Valhalla 3.9.3).
+  VALHALLA_IMAGE: ghcr.io/valhalla/valhalla:3.9.3
+  # Dated tile releases kept per region; older ones are deleted. The manifest only points at the newest.
+  KEEP_RELEASES: 4
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - region: cz
+            name: Czechia
+            pbf: https://download.geofabrik.de/europe/czech-republic-latest.osm.pbf
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.region }}
+      REGION_NAME: ${{ matrix.name }}
+      PBF_URL: ${{ matrix.pbf }}
+    steps:
+      - name: Disk space before
+        run: df -h /
+
+      - name: Download the OpenStreetMap extract
+        run: |
+          mkdir -p work/pbf work/valhalla
+          curl --fail --location --silent --show-error --retry 3 -o work/pbf/region.osm.pbf "$PBF_URL"
+          ls -l work/pbf
+
+      - name: Build the tiles
+        run: |
+          run() { docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/work:/data" -w /data "$VALHALLA_IMAGE" "$@"; }
+          run valhalla_build_config \
+            --mjolnir-tile-dir /data/valhalla/tiles \
+            --mjolnir-tile-extract /data/valhalla/valhalla_tiles.tar \
+            --mjolnir-timezone /data/valhalla/timezones.sqlite \
+            --mjolnir-admin /data/valhalla/admins.sqlite > work/valhalla/valhalla.json
+          run valhalla_build_timezones > work/valhalla/timezones.sqlite
+          run valhalla_build_admins -c valhalla/valhalla.json pbf/region.osm.pbf
+          run valhalla_build_tiles -c valhalla/valhalla.json pbf/region.osm.pbf
+          run valhalla_build_extract -c valhalla/valhalla.json -v
+          ls -l work/valhalla
+          test -s work/valhalla/valhalla_tiles.tar
+          df -h /
+
+      - name: Choose the version
+        run: |
+          version="$(date -u +%F)"
+          # A second build on the same day gets the run number, which still sorts after the first.
+          if gh release view "$REGION-$version" > /dev/null 2>&1; then version="$version.${GITHUB_RUN_NUMBER}"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=$REGION-$version" >> "$GITHUB_ENV"
+
+      - name: Publish the dated release
+        run: |
+          tar_file=work/valhalla/valhalla_tiles.tar
+          echo "SIZE=$(stat -c %s "$tar_file")" >> "$GITHUB_ENV"
+          echo "SHA256=$(sha256sum "$tar_file" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          cat > notes.md <<EOF
+          Valhalla routing tiles of $REGION_NAME, version $VERSION, built with $VALHALLA_IMAGE from $PBF_URL.
+
+          Map data © OpenStreetMap contributors, available under the Open Database License (ODbL):
+          https://www.openstreetmap.org/copyright
+          EOF
+          gh release create "$TAG" "$tar_file" --repo "$GITHUB_REPOSITORY" --title "$REGION_NAME $VERSION" \
+            --notes-file notes.md --latest=false
+
+      - name: Update the manifest
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/valhalla_tiles.tar"
+          # Keeps the other regions of the current manifest; a missing manifest starts a new one.
+          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern manifest.json --output current.json 2> /dev/null; then
+            echo '{"format": 1, "regions": []}' > current.json
+          fi
+          jq --arg id "$REGION" --arg name "$REGION_NAME" --arg version "$VERSION" --arg url "$url" \
+             --argjson size "$SIZE" --arg sha256 "$SHA256" \
+             '.format = 1
+              | .regions = ([.regions[] | select(.id != $id)]
+                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
+                | sort_by(.id))' current.json > manifest.json
+          cat manifest.json
+          if ! gh release view manifest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create manifest --repo "$GITHUB_REPOSITORY" --title "Manifest" --latest=false \
+              --notes "manifest.json lists the newest routing tiles of each region. It is replaced by every build."
+          fi
+          gh release upload manifest manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Delete old tile releases
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | startswith(\"$REGION-\"))] | sort_by(.createdAt) | reverse
+                  | .[$KEEP_RELEASES:] | .[].tagName" |
+          while read -r tag; do
+            echo "Deleting $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
