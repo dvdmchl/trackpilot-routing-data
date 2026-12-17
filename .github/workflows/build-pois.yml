@@ -59,7 +59,7 @@ jobs:
       - name: Download the OpenStreetMap extract
         run: |
           mkdir -p work
-          curl --fail --location --silent --show-error --retry 3 -o work/region.osm.pbf "$PBF_URL"
+          curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o work/region.osm.pbf "$PBF_URL"
           ls -l work
 
       - name: Build the pack

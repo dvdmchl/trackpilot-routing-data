@@ -49,7 +49,7 @@ jobs:
       - name: Download the OpenStreetMap extract
         run: |
           mkdir -p work/pbf work/valhalla
-          curl --fail --location --silent --show-error --retry 3 -o work/pbf/region.osm.pbf "$PBF_URL"
+          curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o work/pbf/region.osm.pbf "$PBF_URL"
           ls -l work/pbf
 
       - name: Build the tiles
