@@ -172,6 +172,18 @@ class WikidataTest(unittest.TestCase):
         wikidata.fetch_entities({f"Q{i}" for i in range(1, 121)}, get=get, sleep=lambda _: None)
         self.assertEqual(3, len(urls))
 
+    def test_a_long_replica_lag_is_waited_out_and_other_errors_end_the_build(self):
+        answers = [b'{"error": {"code": "maxlag"}}'] * 12 + [b'{"entities": {}}']
+        sleeps = []
+        wikidata.fetch_entities({"Q1"}, get=lambda url: answers.pop(0), sleep=sleeps.append)
+        self.assertEqual([5, 10, 20, 40, 80, 160] + [300] * 6 + [1.0], sleeps)
+
+        def failing(url):
+            return b'{"error": {"code": "badvalue"}}'
+
+        with self.assertRaises(RuntimeError):
+            wikidata.fetch_entities({"Q1"}, get=failing, sleep=lambda _: None)
+
 
 if __name__ == "__main__":
     unittest.main()

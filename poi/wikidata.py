@@ -2,7 +2,8 @@
 
 Asks Wikidata's entity API (`wbgetentities`) for 50 items per request, one request at a time and at most one a second,
 with an identifying User-Agent, and waits on 429 and 5xx (Retry-After, else at least 5 s and longer each time), as
-the Wikimedia API terms ask (ADR-0014 of trackpilot-android).
+the Wikimedia API terms ask (ADR-0014 of trackpilot-android). It sends `maxlag=5` and waits while Wikidata's replicas
+lag behind: up to about an hour and a quarter, as such a lag can last half an hour and more.
 """
 import gzip
 import json
@@ -17,6 +18,8 @@ LANGUAGES = ("cs", "en")
 BATCH = 50
 PAUSE_SECONDS = 1.0
 TRIES = 8
+MAXLAG_TRIES = 20
+MAX_WAIT_SECONDS = 300
 
 
 def _get(url, sleep):
@@ -70,15 +73,19 @@ def fetch_entities(qids, get=None, sleep=time.sleep, log_every=5000):
             "props": "sitelinks|labels|descriptions", "sitefilter": "|".join(f"{lang}wiki" for lang in LANGUAGES),
             "languages": "|".join(LANGUAGES), "maxlag": 5,
         })
-        for attempt in range(TRIES):
+        for attempt in range(MAXLAG_TRIES):
             answer = json.loads(get(f"{API}?{query}"))
             if "entities" in answer:
                 break
             # maxlag and other API errors come as HTTP 200 with an error object.
-            print(f"  Wikidata: {answer.get('error', {}).get('code')}, waiting", flush=True)
-            sleep(5 * 2 ** attempt)
-        else:
-            raise RuntimeError(f"Wikidata gave no entities for {batch[0]}…")
+            code = answer.get("error", {}).get("code")
+            if code != "maxlag" and attempt >= TRIES - 1:
+                break
+            wait = min(5 * 2 ** attempt, MAX_WAIT_SECONDS)
+            print(f"  Wikidata: {code}, waiting {wait} s", flush=True)
+            sleep(wait)
+        if "entities" not in answer:
+            raise RuntimeError(f"Wikidata gave no entities for {batch[0]}…: {answer.get('error')}")
         for key, entity in answer["entities"].items():
             if "missing" in entity:
                 continue
