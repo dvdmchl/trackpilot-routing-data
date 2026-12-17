@@ -1,0 +1,124 @@
+# Builds the POI packs of TrackPilot's regions and publishes them (trackpilot-android #194, ADR-0014). Each build is a
+# dated release `poi-<region>-<version>` with the pack `pois.jsonl.gz`; the release `manifest` holds `poi-manifest.json`,
+# which the app reads from
+# https://github.com/<owner>/<repo>/releases/download/manifest/poi-manifest.json
+# Separate from the tile build: neither waits for the other, and each prunes only its own releases.
+#
+# Source of truth: tools/routing-data/ in trackpilot-android. Copy changes from there.
+name: Build POI packs
+
+on:
+  schedule:
+    # Weekly, Monday 05:47 UTC, after the tile build has downloaded its extract.
+    - cron: "47 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-pois
+  cancel-in-progress: false
+
+env:
+  # Dated POI releases kept per region; older ones are deleted. The manifest only points at the newest.
+  KEEP_RELEASES: 4
+  PYOSMIUM_VERSION: "4.4.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # About 35 minutes of Wikidata requests for Czechia (one a second), plus the extract.
+    timeout-minutes: 120
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - region: cz
+            name: Czechia
+            pbf: https://download.geofabrik.de/europe/czech-republic-latest.osm.pbf
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.region }}
+      REGION_NAME: ${{ matrix.name }}
+      PBF_URL: ${{ matrix.pbf }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install pyosmium
+        run: pip install "osmium==$PYOSMIUM_VERSION"
+
+      - name: Test the pack build
+        working-directory: poi
+        run: python -m unittest -v
+
+      - name: Download the OpenStreetMap extract
+        run: |
+          mkdir -p work
+          curl --fail --location --silent --show-error --retry 3 -o work/region.osm.pbf "$PBF_URL"
+          ls -l work
+
+      - name: Build the pack
+        run: python poi/build_pack.py --region "$REGION" --extract work/region.osm.pbf --output work/pois.jsonl.gz
+
+      - name: Choose the version
+        run: |
+          version="$(date -u +%F)"
+          # A second build on the same day gets the run number, which still sorts after the first.
+          if gh release view "poi-$REGION-$version" > /dev/null 2>&1; then version="$version.${GITHUB_RUN_NUMBER}"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=poi-$REGION-$version" >> "$GITHUB_ENV"
+
+      - name: Publish the dated release
+        run: |
+          pack=work/pois.jsonl.gz
+          echo "SIZE=$(stat -c %s "$pack")" >> "$GITHUB_ENV"
+          echo "SHA256=$(sha256sum "$pack" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          header="$(zcat "$pack" | head -n 1)"
+          count="$(jq -r .count <<< "$header")"
+          osm_time="$(jq -r .osm_timestamp <<< "$header")"
+          cat > notes.md <<EOF
+          Points of interest of $REGION_NAME for TrackPilot, version $VERSION: $count POIs from OpenStreetMap data of
+          $osm_time ($PBF_URL), with labels, descriptions and Wikipedia article titles from Wikidata.
+
+          This pack is a database derived from OpenStreetMap and is available under the Open Database License
+          (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/ . Map data © OpenStreetMap contributors,
+          https://www.openstreetmap.org/copyright . Wikidata's data is CC0. Built by
+          https://github.com/$GITHUB_REPOSITORY/blob/main/poi/build_pack.py .
+          EOF
+          gh release create "$TAG" "$pack" --repo "$GITHUB_REPOSITORY" --title "POIs $REGION_NAME $VERSION" \
+            --notes-file notes.md --latest=false
+
+      - name: Update the POI manifest
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/pois.jsonl.gz"
+          # Keeps the other regions of the current manifest; a missing manifest starts a new one.
+          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern poi-manifest.json --output current.json 2> /dev/null; then
+            echo '{"format": 1, "regions": []}' > current.json
+          fi
+          jq --arg id "$REGION" --arg name "$REGION_NAME" --arg version "$VERSION" --arg url "$url" \
+             --argjson size "$SIZE" --arg sha256 "$SHA256" \
+             '.format = 1
+              | .regions = ([.regions[] | select(.id != $id)]
+                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
+                | sort_by(.id))' current.json > poi-manifest.json
+          cat poi-manifest.json
+          if ! gh release view manifest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create manifest --repo "$GITHUB_REPOSITORY" --title "Manifest" --latest=false \
+              --notes "manifest.json lists the newest routing tiles of each region, poi-manifest.json the newest POI packs. Each is replaced by its build."
+          fi
+          gh release upload manifest poi-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Delete old POI releases
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | startswith(\"poi-$REGION-\"))] | sort_by(.createdAt) | reverse
+                  | .[$KEEP_RELEASES:] | .[].tagName" |
+          while read -r tag; do
+            echo "Deleting $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done

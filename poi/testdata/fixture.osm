@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A tiny hand-made extract for the tests of the POI pack build (#194). The tags are real samples of OSM objects in
+     Czechia; ids and positions are made up. Objects are sorted by kind and id, as in an extract. Derived from
+     OpenStreetMap data, © OpenStreetMap contributors, ODbL. -->
+<osm version="0.6" generator="trackpilot-test">
+  <!-- Untagged nodes of the ways below. -->
+  <node id="1" version="1" lat="48.8105" lon="14.3115"/>
+  <node id="2" version="1" lat="48.8105" lon="14.3195"/>
+  <node id="3" version="1" lat="48.8145" lon="14.3195"/>
+  <node id="4" version="1" lat="48.8145" lon="14.3115"/>
+  <node id="11" version="1" lat="50.0001" lon="15.0001"/>
+  <node id="12" version="1" lat="50.0001" lon="15.0011"/>
+  <node id="13" version="1" lat="50.0011" lon="15.0011"/>
+  <node id="14" version="1" lat="50.0011" lon="15.0001"/>
+  <node id="21" version="1" lat="50.0861" lon="14.4101"/>
+  <node id="22" version="1" lat="50.0865" lon="14.4141"/>
+  <!-- Castle ruins mapped as historic=ruins. -->
+  <node id="1001" version="1" lat="49.9201" lon="14.0567">
+    <tag k="historic" v="ruins"/>
+    <tag k="ruins" v="castle"/>
+    <tag k="name" v="Žebrák"/>
+    <tag k="wikidata" v="Q2665347"/>
+  </node>
+  <!-- Ruins of a chapel with a viewpoint: a viewpoint first, and a historic site. -->
+  <node id="1002" version="1" lat="50.5101" lon="14.6001">
+    <tag k="historic" v="ruins"/>
+    <tag k="ruins" v="chapel"/>
+    <tag k="tourism" v="viewpoint"/>
+    <tag k="name" v="Kaple sv. Jana"/>
+  </node>
+  <!-- An abandoned village mapped as ruins. -->
+  <node id="1003" version="1" lat="49.0501" lon="13.7001">
+    <tag k="historic" v="ruins"/>
+    <tag k="ruins" v="village"/>
+    <tag k="name" v="Zhůří"/>
+  </node>
+  <!-- An unnamed wayside cross, the most common POI. -->
+  <node id="1004" version="1" lat="49.6001" lon="15.2001">
+    <tag k="historic" v="wayside_cross"/>
+  </node>
+  <!-- An observation tower whose Wikidata item has no articles and no English label. -->
+  <node id="1005" version="1" lat="49.9001" lon="14.1001">
+    <tag k="man_made" v="tower"/>
+    <tag k="tower:type" v="observation"/>
+    <tag k="tourism" v="viewpoint"/>
+    <tag k="name" v="Rozhledna Kožová hora"/>
+    <tag k="ele" v="602"/>
+    <tag k="wikidata" v="Q12345678"/>
+  </node>
+  <!-- Not POIs of the taxonomy. -->
+  <node id="1006" version="1" lat="49.5001" lon="15.5001">
+    <tag k="place" v="locality"/>
+    <tag k="name" v="U Lesa"/>
+  </node>
+  <node id="1007" version="1" lat="49.5002" lon="15.5002">
+    <tag k="amenity" v="bench"/>
+  </node>
+  <!-- The outer ring of the church below. -->
+  <way id="501" version="1">
+    <nd ref="11"/><nd ref="12"/><nd ref="13"/><nd ref="14"/><nd ref="11"/>
+  </way>
+  <!-- A bridge mapped as an open way. -->
+  <way id="502" version="1">
+    <nd ref="21"/><nd ref="22"/>
+    <tag k="historic" v="bridge"/>
+    <tag k="name" v="Karlův most"/>
+    <tag k="name:cs" v=" "/>
+  </way>
+  <!-- A castle area with a museum: a closed way whose nodes have no tags. -->
+  <way id="24256133" version="1">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+    <tag k="historic" v="castle"/>
+    <tag k="castle_type" v="stately"/>
+    <tag k="tourism" v="museum"/>
+    <tag k="building" v="castle"/>
+    <tag k="name" v="Státní hrad a zámek Český Krumlov"/>
+    <tag k="name:en" v="Český Krumlov Castle"/>
+    <tag k="website" v="https://www.zamek-ceskykrumlov.cz/"/>
+    <tag k="fee" v="yes"/>
+    <tag k="wikidata" v="Q1061919"/>
+    <tag k="wikipedia" v="cs:Český Krumlov (hrad a zámek)"/>
+    <tag k="source" v="survey"/>
+  </way>
+  <!-- A church as a multipolygon, with a list of Wikidata ids. -->
+  <relation id="9001" version="1">
+    <member type="way" ref="501" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="amenity" v="place_of_worship"/>
+    <tag k="religion" v="christian"/>
+    <tag k="building" v="church"/>
+    <tag k="name" v="Kostel sv. Václava"/>
+    <tag k="wikidata" v="Q99999999;Q1"/>
+  </relation>
+  <!-- A site relation: no single place, left out. -->
+  <relation id="9002" version="1">
+    <member type="node" ref="1001" role=""/>
+    <tag k="type" v="site"/>
+    <tag k="historic" v="castle"/>
+  </relation>
+</osm>

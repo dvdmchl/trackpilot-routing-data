@@ -1,8 +1,9 @@
 # TrackPilot routing data
 
-Offline routing tiles for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app: Valhalla tile
-extracts per region, built from OpenStreetMap data (decision: ADR-0011 and issue #88 of trackpilot-android). This
-repository holds only the build workflow and its releases; there is no server.
+Offline data for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app, per region, built from
+OpenStreetMap data: Valhalla routing tiles (decision: ADR-0011 and issue #88 of trackpilot-android) and packs of
+points of interest (ADR-0014, issue #194). This repository holds only the build workflows and their releases; there is
+no server.
 
 ## What is published
 
@@ -22,7 +23,7 @@ repository holds only the build workflow and its releases; there is no server.
   text. The app checks `size` and `sha256` before it uses a file. The format is described in trackpilot-android,
   `docs/architecture/offline-data.md`.
 
-## Build
+## Build of the tiles
 
 [`.github/workflows/build-tiles.yml`](.github/workflows/build-tiles.yml) runs every Monday and by hand
 (Actions > Build routing tiles > Run workflow, or `gh workflow run build-tiles.yml`):
@@ -36,9 +37,48 @@ repository holds only the build workflow and its releases; there is no server.
 
 A region is one entry of the workflow's matrix (id, name, Geofabrik URL). The tiles have no elevation yet (ADR-0011).
 
-The source of this workflow and README is `tools/routing-data/` in trackpilot-android; change it there and copy it here.
+## POI packs
+
+- **Dated releases** `poi-<region>-<version>` (for example `poi-cz-2026-12-21`) with one asset, `pois.jsonl.gz`: the
+  region's points of interest (castles, viewpoints, caves, waterfalls, technical and military heritage, museums,
+  abandoned places, sacral sites, memorials, other historic sites, peaks and rocks, passes), about 5 MB for Czechia. A
+  release is never changed; the newest four of each region are kept.
+- **`poi-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every POI build:
+  <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/poi-manifest.json>.
+
+The pack is gzipped JSON lines: a header line (format version, region, OSM data time stamp, licence, attribution and
+the link to this repository), then one POI per line with its OSM reference, position, categories, type, names, some
+tags and the fields of its Wikidata item. The format is described in trackpilot-android,
+`docs/architecture/poi-pack-format.md`; the tag mapping is [`poi/taxonomy.py`](poi/taxonomy.py).
+
+[`.github/workflows/build-pois.yml`](.github/workflows/build-pois.yml) runs every Monday, apart from the tile build,
+and by hand (`gh workflow run build-pois.yml`):
+
+1. runs the tests of the build (`python -m unittest` in `poi/`, on the small extract `poi/testdata/fixture.osm`);
+2. downloads the region's extract from Geofabrik;
+3. `poi/build_pack.py` reads the objects of the taxonomy with [pyosmium](https://osmcode.org/pyosmium/) and asks
+   Wikidata's entity API for the labels, short descriptions and Wikipedia article titles (Czech and English) of their
+   items: 50 items per request, one request a second, User-Agent `TrackPilotPoiBuild/1.0` with this repository's URL,
+   waiting on 429 and 5xx. Czechia takes about 35 minutes;
+4. publishes the dated release, updates `poi-manifest.json` and deletes the region's POI releases beyond four. The tile
+   releases are not touched.
+
+To build a pack locally:
+
+```sh
+pip install osmium==4.4.0
+cd poi && python -m unittest
+python build_pack.py --region cz --extract czech-republic-latest.osm.pbf --output pois.jsonl.gz \
+    --wikidata-cache wikidata.json    # the cache keeps Wikidata's answers for the next run
+```
+
+The source of these workflows, `poi/` and this README is `tools/routing-data/` in trackpilot-android; change it there
+and copy it here. Its `test-fixture/` directory (the app's test data) is not copied.
 
 ## Licence
 
-The tiles are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
-[Open Database License (ODbL)](https://www.openstreetmap.org/copyright). The workflow is MIT licensed like the app.
+The tiles and the POI packs are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
+[Open Database License (ODbL)](https://www.openstreetmap.org/copyright). Each POI pack is a derivative database and
+is published under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); its header and its release text
+say so. The labels, descriptions and article titles in the packs come from [Wikidata](https://www.wikidata.org/)
+(CC0). The workflows and scripts are MIT licensed like the app.
