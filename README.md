@@ -35,7 +35,8 @@ no server.
 3. publishes the dated release and updates `manifest.json`, keeping the other regions in it;
 4. deletes the oldest dated releases of the region beyond four.
 
-A region is one entry of the workflow's matrix (id, name, Geofabrik URL). The tiles have no elevation yet (ADR-0011).
+A region is one entry of the workflow's matrix (id, name, Geofabrik URL, and the same extract from
+[openstreetmap.fr](https://download.openstreetmap.fr/extracts/), taken when Geofabrik cannot be reached). The tiles have no elevation yet (ADR-0011).
 
 ## POI packs
 
@@ -55,7 +56,7 @@ tags and the fields of its Wikidata item. The format is described in trackpilot-
 and by hand (`gh workflow run build-pois.yml`):
 
 1. runs the tests of the build (`python -m unittest` in `poi/`, on the small extract `poi/testdata/fixture.osm`);
-2. downloads the region's extract from Geofabrik;
+2. downloads the region's extract from Geofabrik (or openstreetmap.fr, as for the tiles);
 3. `poi/build_pack.py` reads the objects of the taxonomy with [pyosmium](https://osmcode.org/pyosmium/) and asks
    Wikidata's entity API for the labels, short descriptions and Wikipedia article titles (Czech and English) of their
    items: 50 items per request, one request a second, User-Agent `TrackPilotPoiBuild/1.0` with this repository's URL,

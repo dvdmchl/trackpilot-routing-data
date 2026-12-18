@@ -37,11 +37,15 @@ jobs:
           - region: cz
             name: Czechia
             pbf: https://download.geofabrik.de/europe/czech-republic-latest.osm.pbf
+            # Geofabrik refuses connections from the runners at times (December 2026): the same extract from
+            # openstreetmap.fr is taken then.
+            pbf_mirror: https://download.openstreetmap.fr/extracts/europe/czech_republic-latest.osm.pbf
     env:
       GH_TOKEN: ${{ github.token }}
       REGION: ${{ matrix.region }}
       REGION_NAME: ${{ matrix.name }}
       PBF_URL: ${{ matrix.pbf }}
+      PBF_MIRROR_URL: ${{ matrix.pbf_mirror }}
     steps:
       - name: Disk space before
         run: df -h /
@@ -49,7 +53,13 @@ jobs:
       - name: Download the OpenStreetMap extract
         run: |
           mkdir -p work/pbf work/valhalla
-          curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o work/pbf/region.osm.pbf "$PBF_URL"
+          fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o work/pbf/region.osm.pbf "$1"; }
+          if ! fetch "$PBF_URL"; then
+            echo "::warning::$PBF_URL not available, taking $PBF_MIRROR_URL"
+            fetch "$PBF_MIRROR_URL"
+            # The release notes name the extract that was used.
+            echo "PBF_URL=$PBF_MIRROR_URL" >> "$GITHUB_ENV"
+          fi
           ls -l work/pbf
 
       - name: Build the tiles
