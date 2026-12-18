@@ -2,8 +2,9 @@
 
 Asks Wikidata's entity API (`wbgetentities`) for 50 items per request, one request at a time and at most one a second,
 with an identifying User-Agent, and waits on 429 and 5xx (Retry-After, else at least 5 s and longer each time), as
-the Wikimedia API terms ask (ADR-0014 of trackpilot-android). It sends `maxlag=5` and waits while Wikidata's replicas
-lag behind: up to about an hour and a quarter, as such a lag can last half an hour and more.
+the Wikimedia API terms ask (ADR-0014 of trackpilot-android). It sends no `maxlag`: the requests only read, and
+Wikidata's maxlag counts the lag of its query service, which stayed above 5 s for hours (December 2026) and stopped two
+builds. An error answer is tried again a few times; a `maxlag` one, should it come, up to about 75 minutes.
 """
 import gzip
 import json
@@ -71,7 +72,7 @@ def fetch_entities(qids, get=None, sleep=time.sleep, log_every=5000):
         query = urllib.parse.urlencode({
             "action": "wbgetentities", "format": "json", "ids": "|".join(batch),
             "props": "sitelinks|labels|descriptions", "sitefilter": "|".join(f"{lang}wiki" for lang in LANGUAGES),
-            "languages": "|".join(LANGUAGES), "maxlag": 5,
+            "languages": "|".join(LANGUAGES),
         })
         for attempt in range(MAXLAG_TRIES):
             answer = json.loads(get(f"{API}?{query}"))
