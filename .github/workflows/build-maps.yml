@@ -24,8 +24,9 @@ concurrency:
 env:
   # Dated map releases kept per region; older ones are deleted. The manifest only points at the newest.
   KEEP_RELEASES: 4
-  PLANETILER_VERSION: "0.11.2"
-  PLANETILER_SHA256: "ef972d7ce4688c182fe05399dbebc877cb23ea38467f91454f61c9d95fb32248"
+  # Not PLANETILER_*: Planetiler reads environment variables of that prefix as its arguments.
+  JAR_VERSION: "0.11.2"
+  JAR_SHA256: "ef972d7ce4688c182fe05399dbebc877cb23ea38467f91454f61c9d95fb32248"
   # A release asset must be smaller than 2 GiB; stop a little before that.
   MAX_BYTES: 2100000000
 
@@ -65,8 +66,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
           curl --fail --location --silent --show-error --retry 5 -o planetiler.jar \
-            "https://github.com/onthegomap/planetiler/releases/download/v$PLANETILER_VERSION/planetiler.jar"
-          echo "$PLANETILER_SHA256  planetiler.jar" | sha256sum --check
+            "https://github.com/onthegomap/planetiler/releases/download/v$JAR_VERSION/planetiler.jar"
+          echo "$JAR_SHA256  planetiler.jar" | sha256sum --check
 
       - name: Test the map build
         working-directory: map
