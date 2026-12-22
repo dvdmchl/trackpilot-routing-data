@@ -1,0 +1,157 @@
+# Builds the vector maps of TrackPilot's offline regions and publishes them (trackpilot-android #243, ADR-0015). Each
+# build is a dated release `map-<region>-<version>` with the map `map.pmtiles`; the release `manifest` holds
+# `map-manifest.json`, which the app reads from
+# https://github.com/<owner>/<repo>/releases/download/manifest/map-manifest.json
+# Separate from the tile and POI builds: none waits for another, and each prunes only its own releases. The maps have a
+# manifest of their own, because an app from before them would take a map in `manifest.json` for routing data.
+#
+# Source of truth: tools/routing-data/ in trackpilot-android. Copy changes from there.
+name: Build maps
+
+on:
+  schedule:
+    # Weekly, Monday 07:17 UTC, after the other two builds have downloaded their extracts.
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-maps
+  cancel-in-progress: false
+
+env:
+  # Dated map releases kept per region; older ones are deleted. The manifest only points at the newest.
+  KEEP_RELEASES: 4
+  PLANETILER_VERSION: "0.11.2"
+  PLANETILER_SHA256: "ef972d7ce4688c182fe05399dbebc877cb23ea38467f91454f61c9d95fb32248"
+  # A release asset must be smaller than 2 GiB; stop a little before that.
+  MAX_BYTES: 2100000000
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - region: cz
+            name: Czechia
+            # The region's own extract first, then those of all neighbours within 30 km of its border: the path at
+            # Geofabrik and, after "=", at openstreetmap.fr, whose file is taken when Geofabrik refuses the runner. It has
+            # none for the German states.
+            extracts: >-
+              czech-republic=czech_republic
+              germany/bayern germany/sachsen germany/thueringen
+              austria=austria slovakia=slovakia
+              poland/dolnoslaskie=poland/dolnoslaskie poland/opolskie=poland/opolskie
+              poland/slaskie=poland/slaskie poland/malopolskie=poland/malopolskie
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.region }}
+      REGION_NAME: ${{ matrix.name }}
+      EXTRACTS: ${{ matrix.extracts }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install osmium-tool and Planetiler
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          curl --fail --location --silent --show-error --retry 5 -o planetiler.jar \
+            "https://github.com/onthegomap/planetiler/releases/download/v$PLANETILER_VERSION/planetiler.jar"
+          echo "$PLANETILER_SHA256  planetiler.jar" | sha256sum --check
+
+      - name: Test the map build
+        working-directory: map
+        run: java -ea -cp ../planetiler.jar MapBuildTest.java
+
+      - name: Download the OpenStreetMap extracts
+        run: |
+          mkdir -p work/pbf
+          fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o "$1" "$2"; }
+          for extract in $EXTRACTS; do
+            path="${extract%%=*}"
+            file="work/pbf/$(basename "$path").osm.pbf"
+            if ! fetch "$file" "https://download.geofabrik.de/europe/$path-latest.osm.pbf"; then
+              [[ "$extract" == *=* ]] || { echo "::error::$path is not available"; exit 1; }
+              echo "::warning::$path not available at Geofabrik, taking openstreetmap.fr"
+              fetch "$file" "https://download.openstreetmap.fr/extracts/europe/${extract#*=}-latest.osm.pbf"
+            fi
+            echo "$file" >> work/extracts
+          done
+          ls -l work/pbf
+          df -h .
+
+      - name: Cut the neighbours to the area
+        run: |
+          mapfile -t files < work/extracts
+          bash map/cut-area.sh "map/regions/$REGION.poly" work/area.osm.pbf "${files[@]}"
+          rm -r work/pbf
+          ls -l work
+
+      - name: Build the map
+        run: |
+          java -Xmx8g -cp planetiler.jar map/MapBuild.java --download --osm_path=work/area.osm.pbf \
+            --polygon="map/regions/$REGION.poly" --output=work/map.pmtiles
+          size="$(stat -c %s work/map.pmtiles)"
+          echo "The map has $size bytes"
+          if (( size > MAX_BYTES )); then echo "::error::The map is too large for a release asset"; exit 1; fi
+          echo "SIZE=$size" >> "$GITHUB_ENV"
+          echo "SHA256=$(sha256sum work/map.pmtiles | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          df -h .
+
+      - name: Choose the version
+        run: |
+          version="$(date -u +%F)"
+          # A second build on the same day gets the run number, which still sorts after the first.
+          if gh release view "map-$REGION-$version" > /dev/null 2>&1; then version="$version.${GITHUB_RUN_NUMBER}"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=map-$REGION-$version" >> "$GITHUB_ENV"
+
+      - name: Publish the dated release
+        run: |
+          cat > notes.md <<EOF
+          Vector map of $REGION_NAME and about 30 km around it for TrackPilot, version $VERSION (PMTiles, zoom 0 to 14,
+          the OpenMapTiles schema with the layers tp_road and tp_waymarked).
+
+          © OpenMapTiles, https://www.openmaptiles.org/ . Map data © OpenStreetMap contributors,
+          https://www.openstreetmap.org/copyright : this map is a database derived from OpenStreetMap and is available
+          under the Open Database License (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/ . Contains
+          Natural Earth data (public domain). Built by
+          https://github.com/$GITHUB_REPOSITORY/blob/main/map/MapBuild.java .
+          EOF
+          gh release create "$TAG" work/map.pmtiles --repo "$GITHUB_REPOSITORY" --title "Map $REGION_NAME $VERSION" \
+            --notes-file notes.md --latest=false
+
+      - name: Update the map manifest
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/map.pmtiles"
+          # Keeps the other regions of the current manifest; a missing manifest starts a new one.
+          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern map-manifest.json --output current.json 2> /dev/null; then
+            echo '{"format": 1, "regions": []}' > current.json
+          fi
+          jq --arg id "$REGION" --arg name "$REGION_NAME" --arg version "$VERSION" --arg url "$url" \
+             --argjson size "$SIZE" --arg sha256 "$SHA256" \
+             '.format = 1
+              | .regions = ([.regions[] | select(.id != $id)]
+                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
+                | sort_by(.id))' current.json > map-manifest.json
+          cat map-manifest.json
+          gh release upload manifest map-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Delete old map releases
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,publishedAt \
+            --jq "[.[] | select(.tagName | startswith(\"map-$REGION-\"))] | sort_by(.publishedAt) | reverse
+                  | .[$KEEP_RELEASES:] | .[].tagName" |
+          while read -r tag; do
+            echo "Deleting $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done

@@ -1,8 +1,8 @@
 # TrackPilot routing data
 
 Offline data for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app, per region, built from
-OpenStreetMap data: Valhalla routing tiles (decision: ADR-0011 and issue #88 of trackpilot-android) and packs of
-points of interest (ADR-0014, issue #194). This repository holds only the build workflows and their releases; there is
+OpenStreetMap data: Valhalla routing tiles (decision: ADR-0011 and issue #88 of trackpilot-android), packs of
+points of interest (ADR-0014, issue #194) and vector maps (ADR-0015, issue #243). This repository holds only the build workflows and their releases; there is
 no server.
 
 ## What is published
@@ -73,13 +73,52 @@ python build_pack.py --region cz --extract czech-republic-latest.osm.pbf --outpu
     --wikidata-cache wikidata.json    # the cache keeps Wikidata's answers for the next run
 ```
 
-The source of these workflows, `poi/` and this README is `tools/routing-data/` in trackpilot-android; change it there
+The source of these workflows, `poi/`, `map/` and this README is `tools/routing-data/` in trackpilot-android; change it there
 and copy it here. Its `test-fixture/` directory (the app's test data) is not copied.
+
+## Vector maps
+
+- **Dated releases** `map-<region>-<version>` (for example `map-cz-2026-12-22`) with one asset, `map.pmtiles`: the vector
+  map of the region and about 30 km around it, zoom 0 to 14 (1.2 GB for Czechia). A release is never changed; the newest
+  four of each region are kept.
+- **`map-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every map build:
+  <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/map-manifest.json>.
+
+The tiles have the [OpenMapTiles schema](https://openmaptiles.org/schema/) and two layers of our own (ADR-0015):
+
+- `tp_road`: every road class with its exact `highway` value (`class`) from z8, track `grade` from z10, `surface` from z12.
+  `closed` names who may not use the road according to OpenStreetMap, as letters: `m` motorcycle, `c` car, `b` bicycle,
+  `f` foot (`mc` is closed to motor vehicles). It is there at all zooms and missing where nobody is banned. The most
+  specific of `access`, `vehicle`, `motor_vehicle` and the vehicle's own tag decides; `no` and `private` ban everybody,
+  `agricultural` and `forestry` only motor vehicles, and an untagged road bans nobody.
+- `tp_waymarked`: waymarked hiking, cycling, MTB, horse and ski routes from z8.
+
+[`.github/workflows/build-maps.yml`](.github/workflows/build-maps.yml) runs every Monday, apart from the other builds, and
+by hand (`gh workflow run build-maps.yml`):
+
+1. runs the tests of the build (`map/MapBuildTest.java`);
+2. downloads the extracts of the region and of its neighbours from Geofabrik, or from openstreetmap.fr where it has them;
+3. `map/cut-area.sh` cuts the neighbours to `map/regions/<region>.poly` with osmium and joins them with the region;
+4. `map/MapBuild.java` builds the file with [Planetiler](https://github.com/onthegomap/planetiler), limited to that area;
+5. publishes the dated release, updates `map-manifest.json` and deletes the region's map releases beyond four. The build
+   stops before publishing when the file is too large for a release asset (2 GiB).
+
+`map/margin.py` writes the area of a new region: its border in OpenStreetMap moved out by 30 km. To build a map
+locally (JDK 25, 6 GB of memory):
+
+```sh
+curl -LO https://github.com/onthegomap/planetiler/releases/download/v0.11.2/planetiler.jar
+cd map && java -ea -cp ../planetiler.jar MapBuildTest.java && cd ..
+bash map/cut-area.sh map/regions/cz.poly area.osm.pbf czech-republic-latest.osm.pbf bayern-latest.osm.pbf ...
+java -Xmx6g -cp planetiler.jar map/MapBuild.java --download --osm_path=area.osm.pbf --polygon=map/regions/cz.poly \
+    --output=cz.pmtiles    # --waymarked=false leaves the routes out, --closed=false the bans, --sea=true adds the sea
+```
 
 ## Licence
 
-The tiles and the POI packs are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
+The tiles, the POI packs and the maps are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
 [Open Database License (ODbL)](https://www.openstreetmap.org/copyright). Each POI pack is a derivative database and
 is published under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); its header and its release text
-say so. The labels, descriptions and article titles in the packs come from [Wikidata](https://www.wikidata.org/)
+say so. So is each map, whose design follows the OpenMapTiles schema (© [OpenMapTiles](https://www.openmaptiles.org/),
+CC BY 4.0) and which also contains Natural Earth data (public domain). The labels, descriptions and article titles in the packs come from [Wikidata](https://www.wikidata.org/)
 (CC0). The workflows and scripts are MIT licensed like the app.
