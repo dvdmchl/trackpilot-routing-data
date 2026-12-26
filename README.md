@@ -30,10 +30,13 @@ no server.
 
 1. downloads the region's extract from [Geofabrik](https://download.geofabrik.de/) (Czech Republic:
    `europe/czech-republic-latest.osm.pbf`);
-2. builds timezones, admin areas, tiles and the tile extract with the Valhalla Docker image pinned in the workflow
+2. removes the mountain bike difficulty (`mtb:scale`, `mtb:scale:uphill`) from roads mapped as paved
+   ([`tiles/paved_roads.py`](tiles/paved_roads.py), trackpilot-android #265; its tests run first): Valhalla would take
+   them for unpaved and lead cars around them;
+3. builds timezones, admin areas, tiles and the tile extract with the Valhalla Docker image pinned in the workflow
    (`ghcr.io/valhalla/valhalla:3.9.3`); it is upgraded only together with valhalla-mobile in the app;
-3. publishes the dated release and updates `manifest.json`, keeping the other regions in it;
-4. deletes the oldest dated releases of the region beyond four.
+4. publishes the dated release and updates `manifest.json`, keeping the other regions in it;
+5. deletes the oldest dated releases of the region beyond four.
 
 A region is one entry of the workflow's matrix (id, name, Geofabrik URL, and the same extract from
 [openstreetmap.fr](https://download.openstreetmap.fr/extracts/), taken when Geofabrik cannot be reached). The tiles have no elevation yet (ADR-0011).
@@ -73,7 +76,7 @@ python build_pack.py --region cz --extract czech-republic-latest.osm.pbf --outpu
     --wikidata-cache wikidata.json    # the cache keeps Wikidata's answers for the next run
 ```
 
-The source of these workflows, `poi/`, `map/` and this README is `tools/routing-data/` in trackpilot-android; change it there
+The source of these workflows, `tiles/`, `poi/`, `map/` and this README is `tools/routing-data/` in trackpilot-android; change it there
 and copy it here. Its `test-fixture/` directory (the app's test data) is not copied.
 
 ## Vector maps

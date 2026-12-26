@@ -23,6 +23,7 @@ env:
   # The Valhalla that builds the tiles. Upgrade only together with valhalla-mobile in the app (ADR-0011: valhalla-mobile
   # 0.6.6 reads tiles of Valhalla 3.9.3).
   VALHALLA_IMAGE: ghcr.io/valhalla/valhalla:3.9.3
+  PYOSMIUM_VERSION: "4.4.0"
   # Dated tile releases kept per region; older ones are deleted. The manifest only points at the newest.
   KEEP_RELEASES: 4
 
@@ -50,6 +51,19 @@ jobs:
       - name: Disk space before
         run: df -h /
 
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install pyosmium
+        run: pip install "osmium==$PYOSMIUM_VERSION"
+
+      - name: Test the preparation of the extract
+        working-directory: tiles
+        run: python -m unittest -v
+
       - name: Download the OpenStreetMap extract
         run: |
           mkdir -p work/pbf work/valhalla
@@ -60,6 +74,13 @@ jobs:
             # The release notes name the extract that was used.
             echo "PBF_URL=$PBF_MIRROR_URL" >> "$GITHUB_ENV"
           fi
+          ls -l work/pbf
+
+      - name: Keep paved roads paved
+        run: |
+          # Valhalla takes a road with a mountain bike difficulty for unpaved, whatever its surface (#265).
+          python tiles/paved_roads.py work/pbf/region.osm.pbf work/pbf/cleaned.osm.pbf
+          mv work/pbf/cleaned.osm.pbf work/pbf/region.osm.pbf
           ls -l work/pbf
 
       - name: Build the tiles
