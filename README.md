@@ -63,8 +63,10 @@ and by hand (`gh workflow run build-pois.yml`):
 2. downloads the region's extract from Geofabrik (or openstreetmap.fr, as for the tiles);
 3. `poi/build_pack.py` reads the objects of the taxonomy with [pyosmium](https://osmcode.org/pyosmium/) and asks
    Wikidata's entity API for the labels, short descriptions and Wikipedia article titles (Czech and English) of their
-   items: 50 items per request, one request a second, User-Agent `TrackPilotPoiBuild/1.0` with this repository's URL,
-   waiting on 429 and 5xx. Czechia takes about 35 minutes;
+   items and for the facts that the app's audio guide tells (year, architect, style, height …), then for the labels of the
+   items those facts link: 50 items per request, one request a second, User-Agent `TrackPilotPoiBuild/1.0` with this repository's URL,
+   waiting on 429 and 5xx. Czechia took about 35 minutes before the facts; their larger answers and the labels take longer
+   (not measured with this User-Agent yet; Wikidata slowed a local run with a generic one down to about 350 items a minute);
 4. publishes the dated release, updates `poi-manifest.json` and deletes the region's POI releases beyond four. The tile
    releases are not touched.
 

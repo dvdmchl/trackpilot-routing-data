@@ -2,9 +2,9 @@
 
     python build_pack.py --region cz --extract region.osm.pbf --output pois.jsonl.gz [--wikidata-cache wikidata.json]
 
-Reads the objects that taxonomy v1 makes POIs (nodes, ways and multipolygons), adds the labels, descriptions and
-Wikipedia article titles of their Wikidata items (cs, en) and writes the pack in the format of trackpilot-android's
-docs/architecture/poi-pack-format.md: a header line, then one JSON object per POI, gzipped.
+Reads the objects that taxonomy v1 makes POIs (nodes, ways and multipolygons), adds the labels, descriptions,
+Wikipedia article titles (cs, en) and facts of their Wikidata items and writes the pack in the format of
+trackpilot-android's docs/architecture/poi-pack-format.md: a header line, then one JSON object per POI, gzipped.
 
 The output depends only on the extract and on Wikidata's answers: the POIs are ordered by OSM reference and the gzip
 has no time stamp.
@@ -35,6 +35,8 @@ KEPT_TAGS = ("wikipedia", "website", "opening_hours", "fee", "ele", "start_date"
              "wheelchair", "height")
 REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 QID = re.compile(r"Q[1-9][0-9]{0,18}")
+# The form of the cache of Wikidata's answers: 2 has the facts (#261). A cache of another one is not used.
+CACHE_VERSION = 2
 _KIND_ORDER = {"node": 0, "way": 1, "relation": 2}
 
 
@@ -143,7 +145,9 @@ def load_entities(qids, cache, fetch=wikidata.fetch_entities):
     entities = {}
     if cache and os.path.exists(cache):
         with open(cache, encoding="utf-8") as source:
-            entities = json.load(source)
+            stored = json.load(source)
+        if stored.get("version") == CACHE_VERSION:
+            entities = stored["entities"]
     missing = set(qids) - entities.keys()
     if missing:
         entities |= fetch(missing)
@@ -151,7 +155,7 @@ def load_entities(qids, cache, fetch=wikidata.fetch_entities):
         entities |= {qid: {} for qid in missing if qid not in entities}
         if cache:
             with open(cache, "w", encoding="utf-8") as out:
-                json.dump(entities, out, ensure_ascii=False)
+                json.dump({"version": CACHE_VERSION, "entities": entities}, out, ensure_ascii=False)
     return {qid: entities[qid] for qid in qids if qid in entities}
 
 
