@@ -1,8 +1,9 @@
 # TrackPilot routing data
 
-Offline data for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app, per region, built from
+Offline data for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app, per region. Built from
 OpenStreetMap data: Valhalla routing tiles (decision: ADR-0011 and issue #88 of trackpilot-android), packs of
-points of interest (ADR-0014, issue #194) and vector maps (ADR-0015, issue #243). This repository holds only the build workflows and their releases; there is
+points of interest (ADR-0014, issue #194) and vector maps (ADR-0015, issue #243). Built from data of the ČÚZK: search packs
+with addresses and local names (ADR-0020, issue #278). This repository holds only the build workflows and their releases; there is
 no server.
 
 ## What is published
@@ -76,7 +77,7 @@ python build_pack.py --region cz --extract czech-republic-latest.osm.pbf --outpu
     --wikidata-cache wikidata.json    # the cache keeps Wikidata's answers for the next run
 ```
 
-The source of these workflows, `tiles/`, `poi/`, `map/` and this README is `tools/routing-data/` in trackpilot-android; change it there
+The source of these workflows, `tiles/`, `poi/`, `map/`, `search/` and this README is `tools/routing-data/` in trackpilot-android; change it there
 and copy it here. Its `test-fixture/` directory (the app's test data) is not copied.
 
 ## Vector maps
@@ -117,7 +118,46 @@ java -Xmx6g -cp planetiler.jar map/MapBuild.java --download --osm_path=area.osm.
     --output=cz.pmtiles    # --waymarked=false leaves the routes out, --closed=false the bans, --sea=true adds the sea
 ```
 
+## Search packs
+
+- **Dated releases** `search-<region>-<version>` (for example `search-cz-2027-01-03`) with one asset, `search.tps`: the
+  municipalities, their parts, streets and all house numbers of the region, and the local names of hills, woods, fields,
+  waters and the like. About 19 MB for Czechia with 3 million house numbers. A release is never changed; the newest four of
+  each region are kept.
+- **`search-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every search build:
+  <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/search-manifest.json>.
+
+The format is described in trackpilot-android, `docs/architecture/search-pack-format.md`. A pack holds data of one licence
+only; what is under another one goes into a pack of its own.
+
+[`.github/workflows/build-search.yml`](.github/workflows/build-search.yml) is started by hand for now, there is no schedule
+(`gh workflow run build-search.yml`). It is apart from the other builds and:
+
+1. runs the tests of the build (`python -m unittest` in `search/`, on the excerpts in `search/testdata/`);
+2. `search/feeds.py` downloads the newest files of the ČÚZK's ATOM feeds: the address points of
+   [RÚIAN](https://atom.cuzk.gov.cz/RUIAN-CSV-ADR-ST/RUIAN-CSV-ADR-ST.xml) (63 MB, new on the 1st of each month) and the
+   [Geonames](https://atom.cuzk.gov.cz/GEONAMES-GPKG/GEONAMES-GPKG.xml) (36 MB);
+3. `search/build_search.py` writes the pack, unpacks it again and compares its counts with the sources. It fails when a source
+   lacks a column or table or has far fewer rows than usual, so the last release and the manifest stay as they are;
+4. publishes the dated release, updates `search-manifest.json` and deletes the region's search releases beyond four.
+
+The Geonames are taken in S-JTSK (EPSG 5514). In their ETRS89 edition of December 2026 every point lies about 117 m to the
+north-east; the S-JTSK edition agrees with OpenStreetMap.
+
+To build a pack locally:
+
+```sh
+pip install pyproj==3.8.0
+cd search && python -m unittest
+mkdir work && python feeds.py ruian work && python feeds.py geonames work
+python build_search.py --region cz --sources work --output search.tps
+```
+
 ## Licence
+
+The search pack of Czechia is made from RÚIAN and the Geonames, © [ČÚZK](https://geoportal.cuzk.gov.cz), selected, combined and
+converted to WGS 84. It is available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), like its sources, as its header
+and its release text say. `search/testdata/` also has a few addresses of Slovakia (CC0 1.0).
 
 The tiles, the POI packs and the maps are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
 [Open Database License (ODbL)](https://www.openstreetmap.org/copyright). Each POI pack is a derivative database and

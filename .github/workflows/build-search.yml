@@ -1,0 +1,129 @@
+# Builds the search packs of TrackPilot's regions, their addresses and local names, and publishes them (trackpilot-android
+# #278, ADR-0020). Each build is a dated release `search-<region>-<version>` with the pack `search.tps`; the release
+# `manifest` holds `search-manifest.json`, which the app reads from
+# https://github.com/<owner>/<repo>/releases/download/manifest/search-manifest.json
+# Separate from the other builds: none waits for another, and each prunes only its own releases.
+#
+# Source of truth: tools/routing-data/ in trackpilot-android. Copy changes from there.
+name: Build search packs
+
+on:
+  # Started by hand only, by the owner's decision of 2026-12-29 (#278). The ČÚZK publishes a new RÚIAN file on the 1st of each month.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-search
+  cancel-in-progress: false
+
+env:
+  # Dated search releases kept per region; older ones are deleted. The manifest only points at the newest.
+  KEEP_RELEASES: 4
+  PYPROJ_VERSION: "3.8.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - region: cz
+            name: Czechia
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.region }}
+      REGION_NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install pyproj
+        run: pip install "pyproj==$PYPROJ_VERSION"
+
+      - name: Test the pack build
+        working-directory: search
+        run: python -m unittest -v
+
+      - name: Download the sources
+        run: |
+          mkdir -p work
+          for source in ruian geonames; do
+            for attempt in 1 2 3 4 5; do
+              if python search/feeds.py "$source" work; then continue 2; fi
+              sleep $((attempt * 60))
+            done
+            echo "::error::$source could not be downloaded"
+            exit 1
+          done
+          ls -l work
+
+      # Fails, before anything is published, when a source is incomplete or the pack does not hold all of it.
+      - name: Build the pack
+        run: python search/build_search.py --region "$REGION" --sources work --output work/search.tps --report work/report.json
+
+      - name: Choose the version
+        run: |
+          version="$(date -u +%F)"
+          # A second build on the same day gets the run number, which still sorts after the first.
+          if gh release view "search-$REGION-$version" > /dev/null 2>&1; then version="$version.${GITHUB_RUN_NUMBER}"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=search-$REGION-$version" >> "$GITHUB_ENV"
+
+      - name: Publish the dated release
+        run: |
+          pack=work/search.tps
+          echo "SIZE=$(stat -c %s "$pack")" >> "$GITHUB_ENV"
+          echo "SHA256=$(sha256sum "$pack" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          count() { jq -r --arg what "$1" '.[$what]' work/report.json; }
+          cat > notes.md <<EOF
+          Addresses and local names of $REGION_NAME for the offline search of TrackPilot, version $VERSION:
+          $(count municipalities) municipalities, $(count streets) streets, $(count "house numbers") house numbers and
+          $(count "local names") local names.
+
+          Made from RÚIAN ($(jq -r '.updated[:10]' work/ruian.json)) and the Geonames ($(jq -r '.updated[:10]' work/geonames.json)),
+          © ČÚZK, https://geoportal.cuzk.gov.cz , available under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ .
+          Changes: selected, combined and converted to WGS 84. The pack is available under the same licence. Built by
+          https://github.com/$GITHUB_REPOSITORY/blob/main/search/build_search.py .
+          EOF
+          gh release create "$TAG" "$pack" --repo "$GITHUB_REPOSITORY" --title "Search $REGION_NAME $VERSION" \
+            --notes-file notes.md --latest=false
+
+      - name: Update the search manifest
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/search.tps"
+          # Keeps the other regions of the current manifest; a missing manifest starts a new one.
+          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern search-manifest.json --output current.json 2> /dev/null; then
+            echo '{"format": 1, "regions": []}' > current.json
+          fi
+          jq --arg id "$REGION" --arg name "$REGION_NAME" --arg version "$VERSION" --arg url "$url" \
+             --argjson size "$SIZE" --arg sha256 "$SHA256" \
+             '.format = 1
+              | .regions = ([.regions[] | select(.id != $id)]
+                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
+                | sort_by(.id))' current.json > search-manifest.json
+          cat search-manifest.json
+          if ! gh release view manifest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create manifest --repo "$GITHUB_REPOSITORY" --title "Manifest" --latest=false \
+              --notes "manifest.json lists the newest routing tiles of each region, search-manifest.json the newest search packs. Each is replaced by its build."
+          fi
+          gh release upload manifest search-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Delete old search releases
+        run: |
+          # By publication: createdAt is the date of the tagged commit, the same for all builds of an unchanged main. The
+          # release just published is one of those kept, whatever its date. The list is read first, so that a failed
+          # request fails the step.
+          old_tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,publishedAt \
+            --jq "[.[] | select(.tagName | startswith(\"search-$REGION-\")) | select(.tagName != \"$TAG\")]
+                  | sort_by(.publishedAt) | reverse | .[$((KEEP_RELEASES - 1)):] | .[].tagName")"
+          for tag in $old_tags; do
+            echo "Deleting $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
