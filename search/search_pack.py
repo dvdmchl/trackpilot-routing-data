@@ -15,8 +15,10 @@ SOURCE = "https://github.com/dvdmchl/trackpilot-routing-data"
 REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
 COLUMNS = ("kind", "name", "parent", "lat", "lon", "rank", "postcode", "numbers", "count")
+# Written only when a place has one: everyday places do, addresses do not.
+MORE_COLUMNS = ("type", "brand")
 KINDS = ("region", "district", "municipality", "part", "street", "locality", "field", "forest", "hill", "valley", "terrain",
-         "water", "nature", "area", "transport", "stay", "other")
+         "water", "nature", "area", "transport", "stay", "shop", "fuel", "food", "health", "service", "office", "other")
 
 SECOND, SUFFIX, REGISTRATION, NO_POSITION, RAW = 1, 2, 4, 8, 16
 FLAG_BITS = 5
@@ -42,6 +44,8 @@ class Place:
     rank: int = 0  # importance, 0 to 255
     postcode: str = None
     numbers: list = dataclasses.field(default_factory=list)
+    type: str = ""  # what an everyday place is, by the value of its OpenStreetMap tag: "supermarket"
+    brand: str = ""  # the chain, when the name does not say it already
 
 
 def house_number(text, registration=False, position=None):
@@ -93,6 +97,8 @@ def _check(places):
             raise ValueError(f"Unknown kind {place.kind!r} of {place.name!r}")
         if not place.name or place.name != " ".join(place.name.split()):
             raise ValueError(f"Bad name {place.name!r}")
+        if any(text != " ".join(text.split()) for text in (place.type, place.brand)):
+            raise ValueError(f"Bad type or brand of {place.name!r}")
         if place.parent is not None and not 0 <= place.parent < i:
             raise ValueError(f"The parent of {place.name!r} is not an earlier place")
         if not 0 <= place.rank <= 255:
@@ -108,13 +114,14 @@ def write(output, header, places):
         raise ValueError(f"Invalid region id {header['region']!r}")
     _check(places)
     numbers = bytearray()
-    lines = ["\t".join(COLUMNS)]
+    more = MORE_COLUMNS if any(place.type or place.brand for place in places) else ()
+    lines = ["\t".join(COLUMNS + more)]
     for place in places:
         offset = len(numbers) if place.numbers else ""
         if place.numbers:
             _pack_numbers(numbers, place.numbers, place.position)
         cells = (place.kind, place.name, place.parent, *(place.position or (None, None)), place.rank, place.postcode, offset,
-                 len(place.numbers) or "")
+                 len(place.numbers) or "", *(getattr(place, column) for column in more))
         lines.append("\t".join("" if cell is None else str(cell) for cell in cells))
     text = gzip.compress(("\n".join(lines) + "\n").encode("utf-8"), 9, mtime=0)
     head = json.dumps({
@@ -172,7 +179,7 @@ def read(path):
         row = dict(zip(columns, line.split("\t"), strict=True))
         position = (int(row["lat"]), int(row["lon"])) if row["lat"] else None
         place = Place(row["kind"], row["name"], int(row["parent"]) if row["parent"] else None, position, int(row["rank"]),
-                      row["postcode"] or None)
+                      row["postcode"] or None, type=row.get("type", ""), brand=row.get("brand", ""))
         if row["numbers"]:
             if at != int(row["numbers"]):
                 raise ValueError(f"the numbers of {place.name!r} do not follow the ones before")

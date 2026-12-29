@@ -3,7 +3,8 @@
 Offline data for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app, per region. Built from
 OpenStreetMap data: Valhalla routing tiles (decision: ADR-0011 and issue #88 of trackpilot-android), packs of
 points of interest (ADR-0014, issue #194) and vector maps (ADR-0015, issue #243). Built from data of the ČÚZK: search packs
-with addresses and local names (ADR-0020, issue #278). This repository holds only the build workflows and their releases; there is
+with addresses and local names (ADR-0020, issue #278); those with everyday places such as shops are from OpenStreetMap too
+(ADR-0021, issue #285). This repository holds only the build workflows and their releases; there is
 no server.
 
 ## What is published
@@ -126,14 +127,18 @@ java -Xmx6g -cp planetiler.jar map/MapBuild.java --download --osm_path=area.osm.
   municipalities, their parts, streets and all house numbers of the region, and the local names of hills, woods, fields,
   waters and the like. About 19 MB for Czechia with 3 million house numbers. A release is never changed; the newest four of
   each region are kept.
+- **Dated releases** `search-everyday-<region>-<version>` with one asset, `search.tps`: the shops, places to eat, drink and stay,
+  filling and charging stations, health, repair, services, offices, banks and post offices of the region. About 1.6 MB for Czechia
+  with 112 000 places. In the manifest they are the entry `<region>-everyday`. The newest four are kept.
 - **`search-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every search build:
   <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/search-manifest.json>.
 
 The format is described in trackpilot-android, `docs/architecture/search-pack-format.md`. A pack holds data of one licence
 only; what is under another one goes into a pack of its own.
 
-[`.github/workflows/build-search.yml`](.github/workflows/build-search.yml) is started by hand for now, there is no schedule
-(`gh workflow run build-search.yml`). It is apart from the other builds and:
+[`.github/workflows/build-search.yml`](.github/workflows/build-search.yml) is started by hand for now, there is no schedule. It is
+apart from the other builds and makes one kind of pack, leaving the other as it is: `gh workflow run build-search.yml -f pack=addresses`
+or `-f pack=everyday`. For the addresses it:
 
 1. runs the tests of the build (`python -m unittest` in `search/`, on the excerpts in `search/testdata/`);
 2. `search/feeds.py` downloads the newest files of the ČÚZK's ATOM feeds: the address points of
@@ -143,27 +148,32 @@ only; what is under another one goes into a pack of its own.
    lacks a column or table or has far fewer rows than usual, so the last release and the manifest stay as they are;
 4. publishes the dated release, updates `search-manifest.json` and deletes the region's search releases beyond four.
 
+For the everyday places, steps 2 and 3 are: it downloads the region's extract from Geofabrik (or openstreetmap.fr, as for the tiles),
+and [`search/osm_places.py`](search/osm_places.py) selects the places by their tags, leaves out those without a name and those mapped
+twice, writes the pack and reads it again. It fails when the extract has far fewer places than usual.
+
 The Geonames are taken in S-JTSK (EPSG 5514). In their ETRS89 edition of December 2026 every point lies about 117 m to the
 north-east; the S-JTSK edition agrees with OpenStreetMap.
 
 To build a pack locally:
 
 ```sh
-pip install pyproj==3.8.0
+pip install pyproj==3.8.0 osmium==4.4.0
 cd search && python -m unittest
 mkdir work && python feeds.py ruian work && python feeds.py geonames work
 python build_search.py --region cz --sources work --output search.tps
+python osm_places.py --region cz --extract czech-republic-latest.osm.pbf --output everyday/search.tps
 ```
 
 ## Licence
 
-The search pack of Czechia is made from RÚIAN and the Geonames, © [ČÚZK](https://geoportal.cuzk.gov.cz), selected, combined and
+The search pack of Czechia with the addresses is made from RÚIAN and the Geonames, © [ČÚZK](https://geoportal.cuzk.gov.cz), selected, combined and
 converted to WGS 84. It is available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), like its sources, as its header
 and its release text say. `search/testdata/` also has a few addresses of Slovakia (CC0 1.0).
 
 The tiles, the POI packs and the maps are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
-[Open Database License (ODbL)](https://www.openstreetmap.org/copyright). Each POI pack is a derivative database and
-is published under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); its header and its release text
+[Open Database License (ODbL)](https://www.openstreetmap.org/copyright). So are the search packs of everyday places. Each POI pack
+and each of those search packs is a derivative database and is published under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); its header and its release text
 say so. So is each map, whose design follows the OpenMapTiles schema (© [OpenMapTiles](https://www.openmaptiles.org/),
 CC BY 4.0) and which also contains Natural Earth data (public domain). The labels, descriptions and article titles in the packs come from [Wikidata](https://www.wikidata.org/)
 (CC0). The workflows and scripts are MIT licensed like the app.

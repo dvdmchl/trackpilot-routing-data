@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="written by hand">
+  <node id="1" version="1" lat="50.774708" lon="14.216321"><tag k="shop" v="supermarket"/><tag k="name" v="Kaufland"/><tag k="brand" v="Kaufland"/></node>
+  <node id="2" version="1" lat="50.7750" lon="14.2160"/>
+  <node id="3" version="1" lat="50.7750" lon="14.2168"/>
+  <node id="4" version="1" lat="50.7745" lon="14.2168"/>
+  <node id="5" version="1" lat="50.7745" lon="14.2160"/>
+  <node id="6" version="1" lat="50.7600" lon="14.2000"><tag k="amenity" v="fuel"/><tag k="shop" v="convenience"/><tag k="name" v="Benzina  č. 5"/><tag k="brand" v="Orlen"/></node>
+  <node id="7" version="1" lat="50.7000" lon="14.1000"><tag k="amenity" v="fuel"/></node>
+  <node id="8" version="1" lat="50.7100" lon="14.1000"><tag k="amenity" v="restaurant"/><tag k="operator" v="Novák s.r.o."/></node>
+  <node id="9" version="1" lat="50.7200" lon="14.1000"><tag k="shop" v="vacant"/><tag k="name" v="Bývalá prodejna"/></node>
+  <node id="10" version="1" lat="50.7300" lon="14.1000"><tag k="amenity" v="charging_station"/><tag k="operator" v="ČEZ"/></node>
+  <node id="11" version="1" lat="50.7300" lon="14.1001"><tag k="amenity" v="charging_station"/><tag k="operator" v="ČEZ"/></node>
+  <node id="12" version="1" lat="50.7400" lon="14.1000"><tag k="highway" v="bus_stop"/><tag k="name" v="Nádraží"/></node>
+  <node id="13" version="1" lat="50.7500" lon="14.1000"><tag k="healthcare" v="doctor"/><tag k="name" v="MUDr. Nová"/></node>
+  <way id="1" version="1"><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="2"/><tag k="building" v="retail"/><tag k="shop" v="supermarket"/><tag k="name" v="Kaufland"/></way>
+  <way id="2" version="1"><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="2"/><tag k="tourism" v="camp_site"/><tag k="name" v="Kemp"/></way>
+</osm>
