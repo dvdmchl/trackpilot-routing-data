@@ -62,27 +62,38 @@ jobs:
         run: |
           mkdir -p work/pbf work/outlines work/valhalla
           python -c 'import json; [print(r["id"], r["extract"]) for r in json.load(open("regions.json"))]' > work/regions.txt
+          # All extracts from Geofabrik, or all from openstreetmap.fr: those of one place are from about the same moment.
+          fetch_all() {
+            : > work/sources.txt
+            while read -r id extract; do
+              # The release notes name the extracts that were used.
+              SOURCE=$1 bash release/fetch-extract.sh "$extract" "work/pbf/$id.osm.pbf" >> work/sources.txt || return 1
+            done < work/regions.txt
+          }
+          fetch_all geofabrik || fetch_all mirror
           while read -r id extract; do
-            # Only from Geofabrik, whose extracts of one day are from the same moment: a copy from elsewhere would not fit.
-            # The release notes name the extracts that were used.
-            url="$(bash release/fetch-extract.sh "${extract%%=*}" "work/pbf/$id.osm.pbf")"
-            echo "$url" >> work/sources.txt
             bash release/fetch-extract.sh "$extract" "work/outlines/$id.poly"
           done < work/regions.txt
           ls -l work/pbf work/outlines
 
       - name: Join the extracts
         run: |
-          # In extracts of different days a road at the border can be there twice, or stay though it was deleted.
+          # In extracts of different days a road at the border could stay though it was deleted. Those of Geofabrik are of
+          # the same second, those of openstreetmap.fr of the same hour; more than 6 hours apart is not one update.
           for pbf in work/pbf/*.osm.pbf; do
-            osmium fileinfo --get header.option.osmosis_replication_timestamp "$pbf"
-          done | tee work/timestamps.txt
-          if [ "$(sort -u work/timestamps.txt | grep -c .)" != 1 ] || grep -qv . work/timestamps.txt; then
-            echo "::error::The extracts are not of the same moment. Run the workflow again when Geofabrik has updated all"
+            stamp="$(osmium fileinfo --get header.option.osmosis_replication_timestamp "$pbf")"
+            if [ -n "$stamp" ]; then date -u -d "$stamp" +%s; fi
+          done | sort -n | tee work/timestamps.txt
+          if [ "$(wc -l < work/timestamps.txt)" != "$(wc -l < work/regions.txt)" ] ||
+            [ $(($(tail -1 work/timestamps.txt) - $(head -1 work/timestamps.txt))) -gt 21600 ]; then
+            echo "::error::The extracts are not of the same moment. Run the workflow again when all are updated"
             exit 1
           fi
-          osmium merge --no-progress --output work/joined.osm.pbf work/pbf/*.osm.pbf
+          osmium merge --no-progress --output work/merged.osm.pbf work/pbf/*.osm.pbf
           rm -r work/pbf
+          # An object at the border that changed between the two moments is there in both versions: the newer one stays.
+          osmium time-filter --no-progress --output work/joined.osm.pbf work/merged.osm.pbf
+          rm work/merged.osm.pbf
 
       - name: Keep paved roads paved
         run: |
