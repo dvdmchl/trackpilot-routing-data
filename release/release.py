@@ -1,15 +1,20 @@
-"""Publishing of the data of one region, shared by the builds of the tiles, the POI packs and the maps
-(trackpilot-android #288). Every build publishes one file of one region; what it does here must not touch the other regions.
+"""Publishing of the data of the regions, shared by the builds of the tiles, the POI packs and the maps
+(trackpilot-android #288). The POI packs and the maps are published one region at a time; what they do here must not touch
+the other regions. The tiles of all regions are packs of one joint graph and are published together (#287, ADR-0022).
 
     python release/release.py regions all|<id>           the matrix of a build, from regions.json
     python release/release.py check <file>               fails when the file does not fit in a release asset
     python release/release.py manifest <manifest.json>   puts the region into the manifest, keeping the others
     python release/release.py prune <tag prefix>         deletes the oldest dated releases of the region
+    python release/release.py joint <manifest.json> <folder> <notes.md>
+                                                         publishes <folder>/<id>/$ASSET of every region at once
 
 `check` writes SIZE and SHA256 to $GITHUB_ENV; `manifest` reads them with REGION, REGION_NAME, VERSION, TAG and ASSET, and
 writes PREVIOUS_TAG, the release the manifest pointed at before, which `prune` keeps.
+`joint` needs ASSET, KEEP_RELEASES and GITHUB_RUN_NUMBER.
 Needs the gh tool with GH_TOKEN and GITHUB_REPOSITORY.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -63,23 +68,23 @@ def check(path, limit=MAX_BYTES, warn=WARN_BYTES):
     return size, digest.hexdigest()
 
 
-def with_region(manifest, entry):
-    """The manifest with the entry of a region added or replaced; the other regions stay as they are."""
+def with_regions(manifest, entries):
+    """The manifest with the entries of regions added or replaced; the other regions stay as they are."""
     if manifest.get("format") != 1 or not isinstance(manifest.get("regions"), list):
         raise ReleaseError("The published manifest is not one of format 1")
-    others = [region for region in manifest["regions"] if region["id"] != entry["id"]]
-    return {**manifest, "regions": sorted(others + [entry], key=lambda region: region["id"])}
+    built = {entry["id"] for entry in entries}
+    others = [region for region in manifest["regions"] if region["id"] not in built]
+    return {**manifest, "regions": sorted([*others, *entries], key=lambda region: region["id"])}
 
 
-def others_published(tags, tag, region, regions):
-    """The tags of the dated releases of the kind of tag (`map-` in `map-sk-2026-12-29`) that hold other regions."""
-    kind = tag[:tag.rindex(f"{region}-2")]
-    ids = "|".join(re.escape(other["id"]) for other in regions if other["id"] != region)
+def others_published(tags, kind, built, regions):
+    """The tags of the dated releases of a kind (`map-` in `map-sk-2026-12-29`) that hold other regions than those built."""
+    ids = "|".join(re.escape(other["id"]) for other in regions if other["id"] not in built)
     dated = re.compile(rf"{re.escape(kind)}({ids})-\d{{4}}-\d{{2}}-\d{{2}}(\.\d+)?")
     return [other for other in tags if ids and dated.fullmatch(other)]
 
 
-def current_manifest(name, tag, region, regions, repository, run=gh):
+def current_manifest(name, kind, built, regions, repository, run=gh):
     """
     The published manifest, or an empty one when there is none yet. A failed download is an error, and so is a missing
     manifest while other regions have releases (an upload that failed after deleting the old file): starting an empty one
@@ -87,7 +92,7 @@ def current_manifest(name, tag, region, regions, repository, run=gh):
     """
     releases = json.loads(run("release", "list", "--repo", repository, "--limit", "1000", "--json", "tagName"))
     tags = [release["tagName"] for release in releases]
-    others = others_published(tags, tag, region, regions)
+    others = others_published(tags, kind, built, regions)
     missing = ReleaseError(f"{name} is missing in the release manifest, but there are {', '.join(others[:3])}. Upload it "
                            "again by hand: the log of the last build that wrote it has its text")
     if "manifest" not in tags:
@@ -106,9 +111,15 @@ def current_manifest(name, tag, region, regions, repository, run=gh):
 
 def update_manifest(name, entry, tag, regions, repository, run=gh, wait=time.sleep):
     """Publishes the manifest with the entry of the release tag; returns the tag it pointed at before, "" for none."""
-    current = current_manifest(name, tag, entry["id"], regions, repository, run)
-    manifest = with_region(current, entry)
-    before = next((region["url"].split("/")[-2] for region in current["regions"] if region["id"] == entry["id"]), "")
+    kind = tag[:tag.rindex(f"{entry['id']}-2")]
+    return update_regions(name, [entry], kind, regions, repository, run, wait).get(entry["id"], "")
+
+
+def update_regions(name, entries, kind, regions, repository, run=gh, wait=time.sleep):
+    """Publishes the manifest with all the entries in one step; returns the tags it pointed at before, by region."""
+    current = current_manifest(name, kind, {entry["id"] for entry in entries}, regions, repository, run)
+    manifest = with_regions(current, entries)
+    before = {region["id"]: region["url"].split("/")[-2] for region in current["regions"]}
     text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     # Before the upload, which deletes the old file first: the log keeps what to restore.
     print(text, flush=True)
@@ -152,6 +163,33 @@ def prune(prefix, tag, keep, repository, previous="", run=gh):
         run("release", "delete", old, "--repo", repository, "--cleanup-tag", "--yes")
 
 
+def publish_joint(name, folder, asset, notes, regions, repository, keep, today, run_number, run=gh, wait=time.sleep):
+    """
+    Publishes the packs of one joint graph, <folder>/<id>/<asset> for every region, and returns their version. It is also
+    the `graph` of the manifest, by which the app knows the packs that fit together. The manifest is replaced once, after all
+    files are there, so it never offers packs of different builds; when anything fails before, it stays as it was.
+    """
+    paths = {region["id"]: os.path.join(folder, region["id"], asset) for region in regions}
+    checked = {region: check(path) for region, path in paths.items()}
+    releases = json.loads(run("release", "list", "--repo", repository, "--limit", "1000", "--json", "tagName"))
+    tags = {release["tagName"] for release in releases}
+    # A second build on the same day gets the run number, which still sorts after the first.
+    version = today if not any(f"{region}-{today}" in tags for region in paths) else f"{today}.{run_number}"
+    entries = []
+    for region in regions:
+        tag = f"{region['id']}-{version}"
+        size, sha256 = checked[region["id"]]
+        run("release", "create", tag, paths[region["id"]], "--repo", repository, "--title", f"{region['name']} {version}",
+            "--notes", f"Valhalla routing tiles of {region['name']}, version {version}. {notes}", "--latest=false")
+        entries.append({"id": region["id"], "name": region["name"], "version": version,
+                        "url": f"https://github.com/{repository}/releases/download/{tag}/{asset}",
+                        "size": size, "sha256": sha256, "graph": version})
+    before = update_regions(name, entries, "", regions, repository, run, wait)
+    for region in paths:
+        prune(f"{region}-", f"{region}-{version}", keep, repository, before.get(region, ""), run)
+    return version
+
+
 def main(arguments, env=os.environ):
     match arguments:
         case ["regions", wanted]:
@@ -170,6 +208,12 @@ def main(arguments, env=os.environ):
                 file.write(f"PREVIOUS_TAG={previous}\n")
         case ["prune", prefix]:
             prune(prefix, env["TAG"], int(env["KEEP_RELEASES"]), env["GITHUB_REPOSITORY"], env.get("PREVIOUS_TAG", ""))
+        case ["joint", name, folder, notes]:
+            with open(notes, encoding="utf-8") as file:
+                text = file.read()
+            today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            publish_joint(name, folder, env["ASSET"], text, all_regions(), env["GITHUB_REPOSITORY"],
+                          int(env["KEEP_RELEASES"]), today, env["GITHUB_RUN_NUMBER"])
         case _:
             raise ReleaseError(__doc__)
 

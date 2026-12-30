@@ -103,7 +103,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_an_unknown_manifest_is_not_replaced(self):
         with self.assertRaises(release.ReleaseError):
-            release.with_region({"format": 2, "regions": []}, SK)
+            release.with_regions({"format": 2, "regions": []}, [SK])
 
 
 class CheckTest(unittest.TestCase):
@@ -165,6 +165,80 @@ class PruneTest(unittest.TestCase):
                 os.chdir(path)
 
 
+class JointTest(unittest.TestCase):
+    """The packs of one joint graph are published together or not at all (trackpilot-android #287)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        self.regions = [{"id": "cz", "name": "Czechia"}, {"id": "sk", "name": "Slovakia"}]
+        for region, content in (("cz", b"abc"), ("sk", b"defg")):
+            os.makedirs(os.path.join("packs", region))
+            with open(os.path.join("packs", region, "tiles.tar"), "wb") as file:
+                file.write(content)
+        self.published = json.dumps({"format": 1, "regions": [
+            {**region, "url": f"https://github.com/o/r/releases/download/{region['id']}-2026-12-28/tiles.tar"}
+            for region in (CZ, SK)]})
+        self.manifests = []
+        self.deleted = []
+        self.created = []
+
+    def publish(self, tags=("cz-2026-12-28", "sk-2026-12-28"), fails=None):
+        github = FakeGitHub({"manifest.json": self.published}, tags)
+
+        def run(*arguments):
+            if arguments[1] == "create" and arguments[2] != "manifest":
+                if arguments[2].startswith(f"{fails}-"):
+                    raise release.ReleaseError("gh release create failed: 502")
+                self.created.append(arguments[2])
+                return ""
+            if arguments[1] == "delete":
+                self.deleted.append(arguments[2])
+                return ""
+            if arguments[1] == "list" and "tagName,publishedAt" in arguments:
+                return json.dumps([{"tagName": tag, "publishedAt": tag[3:]} for tag in [*tags, *self.created]])
+            answer = github(*arguments)
+            if arguments[1] == "upload":
+                self.manifests.append(json.loads(github.files["manifest.json"])["regions"])
+            return answer
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            return release.publish_joint("manifest.json", "packs", "tiles.tar", "Notes", self.regions, "o/r", 2,
+                                         "2027-01-04", "17", run, wait=lambda seconds: None)
+
+    def test_the_manifest_changes_once_and_all_regions_have_the_same_graph(self):
+        self.assertEqual("2027-01-04", self.publish())
+        self.assertEqual(["cz-2027-01-04", "sk-2027-01-04"], self.created)
+        [regions] = self.manifests
+        self.assertEqual(["cz", "sk"], [region["id"] for region in regions])
+        self.assertEqual({"2027-01-04"}, {region["graph"] for region in regions})
+        self.assertEqual([3, 4], [region["size"] for region in regions])
+        self.assertEqual("https://github.com/o/r/releases/download/sk-2027-01-04/tiles.tar", regions[1]["url"])
+
+    def test_the_release_before_stays_and_older_ones_go(self):
+        self.publish(("cz-2026-12-21", "cz-2026-12-28", "sk-2026-12-28", "map-cz-2026-12-01"))
+        self.assertEqual(["cz-2026-12-21"], self.deleted)
+
+    def test_a_second_build_of_a_day_gives_every_region_the_same_new_version(self):
+        # Only one country was published before the first build of the day failed.
+        self.assertEqual("2027-01-04.17", self.publish(("cz-2026-12-28", "sk-2026-12-28", "cz-2027-01-04")))
+        self.assertEqual(["cz-2027-01-04.17", "sk-2027-01-04.17"], self.created)
+
+    def test_when_one_country_fails_the_manifest_stays_and_nothing_is_deleted(self):
+        with self.assertRaises(release.ReleaseError):
+            self.publish(fails="sk")
+        self.assertEqual(([], []), (self.manifests, self.deleted))
+
+    def test_an_unusable_pack_stops_before_anything_is_published(self):
+        with open(os.path.join("packs", "sk", "tiles.tar"), "wb"):
+            pass
+        with self.assertRaisesRegex(release.ReleaseError, "empty"):
+            self.publish()
+        self.assertEqual([], self.created)
+
+
 class RegionsTest(unittest.TestCase):
     def setUp(self):
         with open(release.REGIONS, encoding="utf-8") as file:
@@ -186,7 +260,10 @@ class RegionsTest(unittest.TestCase):
 
     def test_the_workflows_offer_every_region(self):
         workflows = os.path.join(os.path.dirname(release.REGIONS), ".github", "workflows")
-        for name in ("build-tiles.yml", "build-pois.yml", "build-maps.yml"):
+        with open(os.path.join(workflows, "build-tiles.yml"), encoding="utf-8") as file:
+            # A country by itself would not fit the others (trackpilot-android #287).
+            self.assertNotIn("inputs:", file.read())
+        for name in ("build-pois.yml", "build-maps.yml"):
             with open(os.path.join(workflows, name), encoding="utf-8") as file:
                 options = re.search(r"options: \[(.*)\]", file.read()).group(1).split(", ")
             self.assertEqual(["all"] + [region["id"] for region in self.regions], options, name)

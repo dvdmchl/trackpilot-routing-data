@@ -1,5 +1,6 @@
 # Builds the Valhalla routing tiles of TrackPilot's offline regions and publishes them (trackpilot-android #88,
-# ADR-0011). Each build is a dated release with the tile extract `valhalla_tiles.tar`; the release `manifest` holds
+# ADR-0011). All regions are one graph, cut into a pack for each, so that the app can use those of one build together
+# (#287, ADR-0022): they are built and published together, never one alone. Each pack is a dated release with the tile extract `valhalla_tiles.tar`; the release `manifest` holds
 # `manifest.json`, which the app reads from
 # https://github.com/<owner>/<repo>/releases/download/manifest/manifest.json
 #
@@ -11,12 +12,6 @@ on:
     # Weekly, Monday 03:17 UTC (Geofabrik publishes the daily extracts overnight).
     - cron: "17 3 * * 1"
   workflow_dispatch:
-    inputs:
-      region:
-        description: Which country to build and publish; the others stay as they are
-        type: choice
-        options: [all, cz, sk]
-        default: all
 
 permissions:
   contents: write
@@ -24,8 +19,6 @@ permissions:
 concurrency:
   group: build-tiles
   cancel-in-progress: false
-  # Runs for single countries wait for each other; by default a new one replaces the one that waits.
-  queue: max
 
 env:
   # The Valhalla that builds the tiles. Upgrade only together with valhalla-mobile in the app (ADR-0011: valhalla-mobile
@@ -36,38 +29,11 @@ env:
   KEEP_RELEASES: 2
 
 jobs:
-  # The countries of this run from regions.json: all by the schedule, one or all by hand.
-  regions:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      regions: ${{ steps.select.outputs.regions }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Test the publishing
-        working-directory: release
-        run: python3 -m unittest -v
-      - id: select
-        env:
-          WANTED: ${{ inputs.region || 'all' }}
-        run: python3 release/release.py regions "$WANTED" | tee -a "$GITHUB_OUTPUT"
-
   build:
-    needs: regions
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      # One after the other: each replaces the manifest with its own region added. A country that fails does not stop the others.
-      max-parallel: 1
-      fail-fast: false
-      matrix:
-        region: ${{ fromJSON(needs.regions.outputs.regions) }}
+    timeout-minutes: 240
     env:
       GH_TOKEN: ${{ github.token }}
-      REGION: ${{ matrix.region.id }}
-      REGION_NAME: ${{ matrix.region.name }}
-      EXTRACT: ${{ matrix.region.extract }}
       ASSET: valhalla_tiles.tar
     steps:
       - name: Disk space before
@@ -79,29 +45,53 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install pyosmium
-        run: pip install "osmium==$PYOSMIUM_VERSION"
+      - name: Install osmium
+        run: |
+          pip install "osmium==$PYOSMIUM_VERSION"
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
 
-      - name: Test the preparation of the extract
+      - name: Test the publishing
+        working-directory: release
+        run: python -m unittest -v
+
+      - name: Test the preparation of the extract and the packs
         working-directory: tiles
         run: python -m unittest -v
 
-      - name: Download the OpenStreetMap extract
+      - name: Download the OpenStreetMap extracts and their outlines
         run: |
-          mkdir -p work/pbf work/valhalla
-          # The release notes name the extract that was used.
-          url="$(bash release/fetch-extract.sh "$EXTRACT" work/pbf/region.osm.pbf)"
-          echo "PBF_URL=$url" >> "$GITHUB_ENV"
-          ls -l work/pbf
+          mkdir -p work/pbf work/outlines work/valhalla
+          python -c 'import json; [print(r["id"], r["extract"]) for r in json.load(open("regions.json"))]' > work/regions.txt
+          while read -r id extract; do
+            # Only from Geofabrik, whose extracts of one day are from the same moment: a copy from elsewhere would not fit.
+            # The release notes name the extracts that were used.
+            url="$(bash release/fetch-extract.sh "${extract%%=*}" "work/pbf/$id.osm.pbf")"
+            echo "$url" >> work/sources.txt
+            bash release/fetch-extract.sh "$extract" "work/outlines/$id.poly"
+          done < work/regions.txt
+          ls -l work/pbf work/outlines
+
+      - name: Join the extracts
+        run: |
+          # In extracts of different days a road at the border can be there twice, or stay though it was deleted.
+          for pbf in work/pbf/*.osm.pbf; do
+            osmium fileinfo --get header.option.osmosis_replication_timestamp "$pbf"
+          done | tee work/timestamps.txt
+          if [ "$(sort -u work/timestamps.txt | grep -c .)" != 1 ] || grep -qv . work/timestamps.txt; then
+            echo "::error::The extracts are not of the same moment. Run the workflow again when Geofabrik has updated all"
+            exit 1
+          fi
+          osmium merge --no-progress --output work/joined.osm.pbf work/pbf/*.osm.pbf
+          rm -r work/pbf
 
       - name: Keep paved roads paved
         run: |
           # Valhalla takes a road with a mountain bike difficulty for unpaved, whatever its surface (#265).
-          python tiles/paved_roads.py work/pbf/region.osm.pbf work/pbf/cleaned.osm.pbf
-          mv work/pbf/cleaned.osm.pbf work/pbf/region.osm.pbf
-          ls -l work/pbf
+          python tiles/paved_roads.py work/joined.osm.pbf work/roads.osm.pbf
+          rm work/joined.osm.pbf
+          ls -l work
 
-      - name: Build the tiles
+      - name: Build the joint graph
         run: |
           run() { docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/work:/data" -w /data "$VALHALLA_IMAGE" "$@"; }
           run valhalla_build_config \
@@ -110,36 +100,29 @@ jobs:
             --mjolnir-timezone /data/valhalla/timezones.sqlite \
             --mjolnir-admin /data/valhalla/admins.sqlite > work/valhalla/valhalla.json
           run valhalla_build_timezones > work/valhalla/timezones.sqlite
-          run valhalla_build_admins -c valhalla/valhalla.json pbf/region.osm.pbf
-          run valhalla_build_tiles -c valhalla/valhalla.json pbf/region.osm.pbf
+          run valhalla_build_admins -c valhalla/valhalla.json roads.osm.pbf
+          run valhalla_build_tiles -c valhalla/valhalla.json roads.osm.pbf
           run valhalla_build_extract -c valhalla/valhalla.json -v
+          rm -r work/valhalla/tiles
           ls -l work/valhalla
           df -h /
 
-      - name: Check that the tiles fit in a release
-        run: python3 release/release.py check work/valhalla/valhalla_tiles.tar
-
-      - name: Choose the version
+      - name: Cut the packs of the regions
         run: |
-          version="$(date -u +%F)"
-          # A second build on the same day gets the run number, which still sorts after the first.
-          if gh release view "$REGION-$version" > /dev/null 2>&1; then version="$version.${GITHUB_RUN_NUMBER}"; fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "TAG=$REGION-$version" >> "$GITHUB_ENV"
+          while read -r id extract; do
+            mkdir -p "work/packs/$id"
+            python tiles/split_packs.py work/valhalla/valhalla_tiles.tar "work/outlines/$id.poly" "work/packs/$id/$ASSET"
+          done < work/regions.txt
 
-      - name: Publish the dated release
+      - name: Publish all regions
         run: |
           cat > notes.md <<EOF
-          Valhalla routing tiles of $REGION_NAME, version $VERSION, built with $VALHALLA_IMAGE from $PBF_URL.
+          One of the packs of a joint graph of all regions, built with $VALHALLA_IMAGE from:
+
+          $(cat work/sources.txt)
 
           Map data © OpenStreetMap contributors, available under the Open Database License (ODbL):
           https://www.openstreetmap.org/copyright
           EOF
-          gh release create "$TAG" work/valhalla/valhalla_tiles.tar --repo "$GITHUB_REPOSITORY" --title "$REGION_NAME $VERSION" \
-            --notes-file notes.md --latest=false
-
-      - name: Update the manifest
-        run: python3 release/release.py manifest manifest.json
-
-      - name: Delete old tile releases
-        run: python3 release/release.py prune "$REGION-"
+          # Checks every pack, publishes the dated releases, then the manifest once, then deletes old releases.
+          python release/release.py joint manifest.json work/packs notes.md
