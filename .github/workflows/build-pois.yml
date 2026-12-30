@@ -12,6 +12,12 @@ on:
     # Weekly, Monday 05:47 UTC, after the tile build has downloaded its extract.
     - cron: "47 5 * * 1"
   workflow_dispatch:
+    inputs:
+      region:
+        description: Which country to build and publish; the others stay as they are
+        type: choice
+        options: [all, cz, sk]
+        default: all
 
 permissions:
   contents: write
@@ -19,33 +25,49 @@ permissions:
 concurrency:
   group: build-pois
   cancel-in-progress: false
+  # Runs for single countries wait for each other; by default a new one replaces the one that waits.
+  queue: max
 
 env:
   # Dated POI releases kept per region; older ones are deleted. The manifest only points at the newest.
-  KEEP_RELEASES: 4
+  KEEP_RELEASES: 2
   PYOSMIUM_VERSION: "4.4.0"
 
 jobs:
-  build:
+  # The countries of this run from regions.json: all by the schedule, one or all by hand.
+  regions:
     runs-on: ubuntu-latest
-    # About 35 minutes of Wikidata requests for Czechia (one a second), plus the extract.
+    permissions:
+      contents: read
+    outputs:
+      regions: ${{ steps.select.outputs.regions }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the publishing
+        working-directory: release
+        run: python3 -m unittest -v
+      - id: select
+        env:
+          WANTED: ${{ inputs.region || 'all' }}
+        run: python3 release/release.py regions "$WANTED" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: regions
+    runs-on: ubuntu-latest
+    # About 45 minutes of Wikidata requests for Czechia (one a second), plus the extract.
     timeout-minutes: 180
     strategy:
+      # One after the other: each replaces the manifest with its own region added. A country that fails does not stop the others.
       max-parallel: 1
+      fail-fast: false
       matrix:
-        include:
-          - region: cz
-            name: Czechia
-            pbf: https://download.geofabrik.de/europe/czech-republic-latest.osm.pbf
-            # Geofabrik refuses connections from the runners at times (December 2026): the same extract from
-            # openstreetmap.fr is taken then.
-            pbf_mirror: https://download.openstreetmap.fr/extracts/europe/czech_republic-latest.osm.pbf
+        region: ${{ fromJSON(needs.regions.outputs.regions) }}
     env:
       GH_TOKEN: ${{ github.token }}
-      REGION: ${{ matrix.region }}
-      REGION_NAME: ${{ matrix.name }}
-      PBF_URL: ${{ matrix.pbf }}
-      PBF_MIRROR_URL: ${{ matrix.pbf_mirror }}
+      REGION: ${{ matrix.region.id }}
+      REGION_NAME: ${{ matrix.region.name }}
+      EXTRACT: ${{ matrix.region.extract }}
+      ASSET: pois.jsonl.gz
     steps:
       - uses: actions/checkout@v7
 
@@ -63,17 +85,16 @@ jobs:
       - name: Download the OpenStreetMap extract
         run: |
           mkdir -p work
-          fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o work/region.osm.pbf "$1"; }
-          if ! fetch "$PBF_URL"; then
-            echo "::warning::$PBF_URL not available, taking $PBF_MIRROR_URL"
-            fetch "$PBF_MIRROR_URL"
-            # The release notes name the extract that was used.
-            echo "PBF_URL=$PBF_MIRROR_URL" >> "$GITHUB_ENV"
-          fi
+          # The release notes name the extract that was used.
+          url="$(bash release/fetch-extract.sh "$EXTRACT" work/region.osm.pbf)"
+          echo "PBF_URL=$url" >> "$GITHUB_ENV"
           ls -l work
 
       - name: Build the pack
         run: python poi/build_pack.py --region "$REGION" --extract work/region.osm.pbf --output work/pois.jsonl.gz
+
+      - name: Check that the pack fits in a release
+        run: python3 release/release.py check work/pois.jsonl.gz
 
       - name: Choose the version
         run: |
@@ -86,8 +107,6 @@ jobs:
       - name: Publish the dated release
         run: |
           pack=work/pois.jsonl.gz
-          echo "SIZE=$(stat -c %s "$pack")" >> "$GITHUB_ENV"
-          echo "SHA256=$(sha256sum "$pack" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           header="$(zcat "$pack" | head -n 1)"
           count="$(jq -r .count <<< "$header")"
           osm_time="$(jq -r .osm_timestamp <<< "$header")"
@@ -104,34 +123,7 @@ jobs:
             --notes-file notes.md --latest=false
 
       - name: Update the POI manifest
-        run: |
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/pois.jsonl.gz"
-          # Keeps the other regions of the current manifest; a missing manifest starts a new one.
-          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern poi-manifest.json --output current.json 2> /dev/null; then
-            echo '{"format": 1, "regions": []}' > current.json
-          fi
-          jq --arg id "$REGION" --arg name "$REGION_NAME" --arg version "$VERSION" --arg url "$url" \
-             --argjson size "$SIZE" --arg sha256 "$SHA256" \
-             '.format = 1
-              | .regions = ([.regions[] | select(.id != $id)]
-                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
-                | sort_by(.id))' current.json > poi-manifest.json
-          cat poi-manifest.json
-          if ! gh release view manifest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create manifest --repo "$GITHUB_REPOSITORY" --title "Manifest" --latest=false \
-              --notes "manifest.json lists the newest routing tiles of each region, poi-manifest.json the newest POI packs. Each is replaced by its build."
-          fi
-          gh release upload manifest poi-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+        run: python3 release/release.py manifest poi-manifest.json
 
       - name: Delete old POI releases
-        run: |
-          # By publication: createdAt is the date of the tagged commit, the same for all builds of an unchanged main. The
-          # release just published is one of those kept, whatever its date. The list is read first, so that a failed
-          # request fails the step.
-          old_tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,publishedAt \
-            --jq "[.[] | select(.tagName | startswith(\"poi-$REGION-\")) | select(.tagName != \"$TAG\")]
-                  | sort_by(.publishedAt) | reverse | .[$((KEEP_RELEASES - 1)):] | .[].tagName")"
-          for tag in $old_tags; do
-            echo "Deleting $tag"
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-          done
+        run: python3 release/release.py prune "poi-$REGION-"

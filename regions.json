@@ -1,0 +1,14 @@
+[
+  {
+    "id": "cz",
+    "name": "Czechia",
+    "extract": "czech-republic=czech_republic",
+    "neighbours": "germany/bayern germany/sachsen germany/thueringen austria=austria slovakia=slovakia poland/dolnoslaskie=poland/dolnoslaskie poland/opolskie=poland/opolskie poland/slaskie=poland/slaskie poland/malopolskie=poland/malopolskie"
+  },
+  {
+    "id": "sk",
+    "name": "Slovakia",
+    "extract": "slovakia=slovakia",
+    "neighbours": "austria=austria czech-republic=czech_republic hungary poland/slaskie=poland/slaskie poland/malopolskie=poland/malopolskie poland/podkarpackie=poland/podkarpackie ukraine"
+  }
+]

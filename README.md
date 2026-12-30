@@ -9,9 +9,13 @@ no server.
 
 ## What is published
 
+The regions are Czechia (`cz`) and Slovakia (`sk`), the entries of [`regions.json`](regions.json); the search packs exist for
+Czechia only.
+
 - **Dated releases** `<region>-<version>` (for example `cz-2026-11-30`) with one asset, `valhalla_tiles.tar`: the
   tile extract written by `valhalla_build_extract`. A release is never changed after it is published; a new build is a
-  new release. The newest four of each region are kept, older ones are deleted.
+  new release. The newest two of each region are kept, older ones are deleted: the one the manifest points at, and the one
+  it pointed at before, for a phone that is still downloading it.
 - **The release `manifest`** with the asset `manifest.json`, replaced by every build. The app reads it from
   <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/manifest.json>:
 
@@ -25,30 +29,47 @@ no server.
   text. The app checks `size` and `sha256` before it uses a file. The format is described in trackpilot-android,
   `docs/architecture/offline-data.md`.
 
+## Regions and publishing
+
+The builds of the tiles, the POI packs and the maps share two things:
+
+- [`regions.json`](regions.json) has for each region its id, its name, the path of its extract at
+  [Geofabrik](https://download.geofabrik.de/) and, after `=`, at [openstreetmap.fr](https://download.openstreetmap.fr/extracts/),
+  which is taken when Geofabrik cannot be reached, and the extracts of the neighbours within 30 km for the map. A new region
+  also needs its area `map/regions/<id>.poly` (see [Vector maps](#vector-maps)) and its id in the `options` of the three workflows.
+- [`release/release.py`](release/release.py) does what must not go wrong for the other regions. It stops the build before
+  anything is published when the file is empty or over the limit of a release asset (2 GiB): such a country has to be split
+  into parts. It puts the region into the manifest and keeps the others; when the published manifest cannot be read, or
+  is missing though other regions have releases, the build fails instead of starting a new one. A failed upload is tried again
+  three times; the text of the manifest is in the log, to be uploaded by hand if all fail. It deletes only old releases of the same region and kind. Its tests run first
+  (`cd release && python -m unittest`).
+
+The schedule builds every region, one after the other; a region that fails does not stop the next. By hand a single one can be
+built, and the others stay as they are: `gh workflow run build-tiles.yml -f region=sk`, and the same for `build-pois.yml` and
+`build-maps.yml`. Without `-f region` all are built. Runs of one workflow wait for each other.
+
 ## Build of the tiles
 
 [`.github/workflows/build-tiles.yml`](.github/workflows/build-tiles.yml) runs every Monday and by hand
-(Actions > Build routing tiles > Run workflow, or `gh workflow run build-tiles.yml`):
+(Actions > Build routing tiles > Run workflow, or `gh workflow run build-tiles.yml -f region=<id>`):
 
-1. downloads the region's extract from [Geofabrik](https://download.geofabrik.de/) (Czech Republic:
-   `europe/czech-republic-latest.osm.pbf`);
+1. downloads the region's extract (`release/fetch-extract.sh`);
 2. removes the mountain bike difficulty (`mtb:scale`, `mtb:scale:uphill`) from roads mapped as paved
    ([`tiles/paved_roads.py`](tiles/paved_roads.py), trackpilot-android #265; its tests run first): Valhalla would take
    them for unpaved and lead cars around them;
 3. builds timezones, admin areas, tiles and the tile extract with the Valhalla Docker image pinned in the workflow
    (`ghcr.io/valhalla/valhalla:3.9.3`); it is upgraded only together with valhalla-mobile in the app;
 4. publishes the dated release and updates `manifest.json`, keeping the other regions in it;
-5. deletes the oldest dated releases of the region beyond four.
+5. deletes the oldest dated releases of the region beyond two.
 
-A region is one entry of the workflow's matrix (id, name, Geofabrik URL, and the same extract from
-[openstreetmap.fr](https://download.openstreetmap.fr/extracts/), taken when Geofabrik cannot be reached). The tiles have no elevation yet (ADR-0011).
+The tiles have no elevation yet (ADR-0011).
 
 ## POI packs
 
 - **Dated releases** `poi-<region>-<version>` (for example `poi-cz-2026-12-21`) with one asset, `pois.jsonl.gz`: the
   region's points of interest (castles, viewpoints, caves, waterfalls, technical and military heritage, museums,
   abandoned places, sacral sites, memorials, other historic sites, peaks and rocks, passes), about 5 MB for Czechia. A
-  release is never changed; the newest four of each region are kept.
+  release is never changed; the newest two of each region are kept.
 - **`poi-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every POI build:
   <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/poi-manifest.json>.
 
@@ -58,7 +79,7 @@ tags and the fields of its Wikidata item. The format is described in trackpilot-
 `docs/architecture/poi-pack-format.md`; the tag mapping is [`poi/taxonomy.py`](poi/taxonomy.py).
 
 [`.github/workflows/build-pois.yml`](.github/workflows/build-pois.yml) runs every Monday, apart from the tile build,
-and by hand (`gh workflow run build-pois.yml`):
+and by hand (`gh workflow run build-pois.yml -f region=<id>`):
 
 1. runs the tests of the build (`python -m unittest` in `poi/`, on the small extract `poi/testdata/fixture.osm`);
 2. downloads the region's extract from Geofabrik (or openstreetmap.fr, as for the tiles);
@@ -66,9 +87,9 @@ and by hand (`gh workflow run build-pois.yml`):
    Wikidata's entity API for the labels, short descriptions and Wikipedia article titles (Czech and English) of their
    items and for the facts that the app's audio guide tells (year, architect, style, height …), then for the labels of the
    items those facts link: 50 items per request, one request a second, User-Agent `TrackPilotPoiBuild/1.0` with this repository's URL,
-   waiting on 429 and 5xx. Czechia took about 35 minutes before the facts; their larger answers and the labels take longer
-   (not measured with this User-Agent yet; Wikidata slowed a local run with a generic one down to about 350 items a minute);
-4. publishes the dated release, updates `poi-manifest.json` and deletes the region's POI releases beyond four. The tile
+   waiting on 429 and 5xx. Czechia takes about 45 minutes (34 for its 67 000 items, 8 for the 14 000 linked ones). With a
+   generic User-Agent, Wikidata slowed a local run down to about 350 items a minute;
+4. publishes the dated release, updates `poi-manifest.json` and deletes the region's POI releases beyond two. The tile
    releases are not touched.
 
 To build a pack locally:
@@ -80,7 +101,7 @@ python build_pack.py --region cz --extract czech-republic-latest.osm.pbf --outpu
     --wikidata-cache wikidata.json    # the cache keeps Wikidata's answers for the next run
 ```
 
-The source of these workflows, `tiles/`, `poi/`, `map/`, `search/` and this README is `tools/routing-data/` in trackpilot-android; change it there
+The source of these workflows, `regions.json`, `release/`, `tiles/`, `poi/`, `map/`, `search/` and this README is `tools/routing-data/` in trackpilot-android; change it there
 and copy it here. Its `test-fixture/` directory (the app's test data) is not copied.
 
 ## Vector maps
@@ -101,13 +122,13 @@ The tiles have the [OpenMapTiles schema](https://openmaptiles.org/schema/) and t
 - `tp_waymarked`: waymarked hiking, cycling, MTB, horse and ski routes from z8.
 
 [`.github/workflows/build-maps.yml`](.github/workflows/build-maps.yml) runs every Monday, apart from the other builds, and
-by hand (`gh workflow run build-maps.yml`):
+by hand (`gh workflow run build-maps.yml -f region=<id>`):
 
 1. runs the tests of the build (`map/MapBuildTest.java`);
 2. downloads the extracts of the region and of its neighbours from Geofabrik, or from openstreetmap.fr where it has them;
 3. `map/cut-area.sh` cuts the neighbours to `map/regions/<region>.poly` with osmium and joins them with the region;
 4. `map/MapBuild.java` builds the file with [Planetiler](https://github.com/onthegomap/planetiler), limited to that area;
-5. publishes the dated release, updates `map-manifest.json` and deletes the region's map releases beyond four. The build
+5. publishes the dated release, updates `map-manifest.json` and deletes the region's map releases beyond two. The build
    stops before publishing when the file is too large for a release asset (2 GiB).
 
 `map/margin.py` writes the area of a new region: its border in OpenStreetMap moved out by 30 km. To build a map

@@ -13,6 +13,12 @@ on:
     # Weekly, Monday 07:17 UTC, after the other two builds have downloaded their extracts.
     - cron: "17 7 * * 1"
   workflow_dispatch:
+    inputs:
+      region:
+        description: Which country to build and publish; the others stay as they are
+        type: choice
+        options: [all, cz, sk]
+        default: all
 
 permissions:
   contents: write
@@ -20,40 +26,51 @@ permissions:
 concurrency:
   group: build-maps
   cancel-in-progress: false
+  # Runs for single countries wait for each other; by default a new one replaces the one that waits.
+  queue: max
 
 env:
   # Dated map releases kept per region; older ones are deleted. The manifest only points at the newest.
-  KEEP_RELEASES: 4
+  KEEP_RELEASES: 2
   # Not PLANETILER_*: Planetiler reads environment variables of that prefix as its arguments.
   JAR_VERSION: "0.11.2"
   JAR_SHA256: "ef972d7ce4688c182fe05399dbebc877cb23ea38467f91454f61c9d95fb32248"
-  # A release asset must be smaller than 2 GiB; stop a little before that.
-  MAX_BYTES: 2100000000
 
 jobs:
+  # The countries of this run from regions.json: all by the schedule, one or all by hand.
+  regions:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      regions: ${{ steps.select.outputs.regions }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the publishing
+        working-directory: release
+        run: python3 -m unittest -v
+      - id: select
+        env:
+          WANTED: ${{ inputs.region || 'all' }}
+        run: python3 release/release.py regions "$WANTED" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: regions
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
+      # One after the other: each replaces the manifest with its own region added. A country that fails does not stop the others.
       max-parallel: 1
+      fail-fast: false
       matrix:
-        include:
-          - region: cz
-            name: Czechia
-            # The region's own extract first, then those of all neighbours within 30 km of its border: the path at
-            # Geofabrik and, after "=", at openstreetmap.fr, whose file is taken when Geofabrik refuses the runner. It has
-            # none for the German states.
-            extracts: >-
-              czech-republic=czech_republic
-              germany/bayern germany/sachsen germany/thueringen
-              austria=austria slovakia=slovakia
-              poland/dolnoslaskie=poland/dolnoslaskie poland/opolskie=poland/opolskie
-              poland/slaskie=poland/slaskie poland/malopolskie=poland/malopolskie
+        region: ${{ fromJSON(needs.regions.outputs.regions) }}
     env:
       GH_TOKEN: ${{ github.token }}
-      REGION: ${{ matrix.region }}
-      REGION_NAME: ${{ matrix.name }}
-      EXTRACTS: ${{ matrix.extracts }}
+      REGION: ${{ matrix.region.id }}
+      REGION_NAME: ${{ matrix.region.name }}
+      # The region's own extract first, then those of all neighbours within 30 km of its border.
+      EXTRACTS: ${{ matrix.region.extract }} ${{ matrix.region.neighbours }}
+      ASSET: map.pmtiles
     steps:
       - uses: actions/checkout@v7
 
@@ -76,15 +93,9 @@ jobs:
       - name: Download the OpenStreetMap extracts
         run: |
           mkdir -p work/pbf
-          fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o "$1" "$2"; }
           for extract in $EXTRACTS; do
-            path="${extract%%=*}"
-            file="work/pbf/$(basename "$path").osm.pbf"
-            if ! fetch "$file" "https://download.geofabrik.de/europe/$path-latest.osm.pbf"; then
-              [[ "$extract" == *=* ]] || { echo "::error::$path is not available"; exit 1; }
-              echo "::warning::$path not available at Geofabrik, taking openstreetmap.fr"
-              fetch "$file" "https://download.openstreetmap.fr/extracts/europe/${extract#*=}-latest.osm.pbf"
-            fi
+            file="work/pbf/$(basename "${extract%%=*}").osm.pbf"
+            bash release/fetch-extract.sh "$extract" "$file"
             echo "$file" >> work/extracts
           done
           ls -l work/pbf
@@ -101,12 +112,10 @@ jobs:
         run: |
           java -Xmx8g -cp planetiler.jar map/MapBuild.java --download --osm_path=work/area.osm.pbf \
             --polygon="map/regions/$REGION.poly" --output=work/map.pmtiles
-          size="$(stat -c %s work/map.pmtiles)"
-          echo "The map has $size bytes"
-          if (( size > MAX_BYTES )); then echo "::error::The map is too large for a release asset"; exit 1; fi
-          echo "SIZE=$size" >> "$GITHUB_ENV"
-          echo "SHA256=$(sha256sum work/map.pmtiles | cut -d' ' -f1)" >> "$GITHUB_ENV"
           df -h .
+
+      - name: Check that the map fits in a release
+        run: python3 release/release.py check work/map.pmtiles
 
       - name: Choose the version
         run: |
@@ -132,27 +141,7 @@ jobs:
             --notes-file notes.md --latest=false
 
       - name: Update the map manifest
-        run: |
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/map.pmtiles"
-          # Keeps the other regions of the current manifest; a missing manifest starts a new one.
-          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern map-manifest.json --output current.json 2> /dev/null; then
-            echo '{"format": 1, "regions": []}' > current.json
-          fi
-          jq --arg id "$REGION" --arg name "$REGION_NAME" --arg version "$VERSION" --arg url "$url" \
-             --argjson size "$SIZE" --arg sha256 "$SHA256" \
-             '.format = 1
-              | .regions = ([.regions[] | select(.id != $id)]
-                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
-                | sort_by(.id))' current.json > map-manifest.json
-          cat map-manifest.json
-          gh release upload manifest map-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+        run: python3 release/release.py manifest map-manifest.json
 
       - name: Delete old map releases
-        run: |
-          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,publishedAt \
-            --jq "[.[] | select(.tagName | startswith(\"map-$REGION-\"))] | sort_by(.publishedAt) | reverse
-                  | .[$KEEP_RELEASES:] | .[].tagName" |
-          while read -r tag; do
-            echo "Deleting $tag"
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-          done
+        run: python3 release/release.py prune "map-$REGION-"
