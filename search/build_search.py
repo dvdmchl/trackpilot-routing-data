@@ -12,11 +12,12 @@ import json
 import os
 import sys
 
+import austria
 import czechia
 import search_pack
 import slovakia
 
-REGIONS = {"cz": czechia, "sk": slovakia}
+REGIONS = {"cz": czechia, "sk": slovakia, "at": austria}
 
 
 def build(region, sources, output, check_size=True):

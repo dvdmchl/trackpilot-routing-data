@@ -95,8 +95,8 @@ class BorderTest(unittest.TestCase):
             self.assertNotIn(outside, country)
 
     def test_an_extract_without_the_country(self):
-        with self.assertRaisesRegex(ValueError, "border of AT"):
-            border.read(EXTRACT, "AT")
+        with self.assertRaisesRegex(ValueError, "border of PL"):
+            border.read(EXTRACT, "PL")
 
 
 class BuildTest(unittest.TestCase):
@@ -134,6 +134,13 @@ class BuildTest(unittest.TestCase):
         ], [(p.kind, p.name) for p in places])
         self.assertEqual((2, 5), (report["places"], report["local names"]))
         self.assertEqual(("sk", "SK", "sk", "ODbL 1.0"),
+                         tuple(header[key] for key in ("region", "country", "language", "licence")))
+
+    def test_austria_has_german_names_and_its_local_ones(self):
+        _, header, places = self.build("at")
+        self.assertEqual([("fuel", "Tankstelle"), ("shop", "Bäckerei Groß"), ("hill", "Hoher Bühel")],
+                         [(p.kind, p.name) for p in places])
+        self.assertEqual(("at", "AT", "de", "ODbL 1.0"),
                          tuple(header[key] for key in ("region", "country", "language", "licence")))
 
     def test_only_the_wanted_groups(self):

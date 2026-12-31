@@ -10,5 +10,11 @@
     "name": "Slovakia",
     "extract": "slovakia=slovakia",
     "neighbours": "austria=austria czech-republic=czech_republic hungary poland/slaskie=poland/slaskie poland/malopolskie=poland/malopolskie poland/podkarpackie=poland/podkarpackie ukraine"
+  },
+  {
+    "id": "at",
+    "name": "Austria",
+    "extract": "austria=austria",
+    "neighbours": "germany/bayern germany/baden-wuerttemberg czech-republic=czech_republic slovakia=slovakia hungary slovenia croatia italy/nord-est italy/nord-ovest switzerland=switzerland liechtenstein"
   }
 ]

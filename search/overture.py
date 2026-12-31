@@ -47,7 +47,8 @@ def download(country, bounds, folder):
         db.execute(f"INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET s3_region = '{AWS_REGION}'")
         # The bounds let DuckDB skip nearly all of the files.
         db.execute(f"""
-            COPY (SELECT number, street, postcode, address_levels, ST_Y(geometry) AS lat, ST_X(geometry) AS lon
+            COPY (SELECT number, street, postcode, address_levels, ST_Y(geometry) AS lat, ST_X(geometry) AS lon,
+                         sources[1].update_time AS source_date
                   FROM read_parquet('{source}')
                   WHERE country = ? AND bbox.xmin > ? AND bbox.xmax < ? AND bbox.ymin > ? AND bbox.ymax < ?
                   ORDER BY address_levels, street, number, lat, lon)
@@ -58,6 +59,15 @@ def download(country, bounds, folder):
     with open(os.path.join(folder, NAME + ".json"), "w", encoding="utf-8") as out:
         json.dump(about, out)
     return about
+
+
+def source_date(path):
+    """The day on which Overture Maps read the newest address from its source, such as `2026-12-08`."""
+    db = _connect()
+    try:
+        return (db.execute("SELECT max(source_date) FROM read_parquet(?)", [path]).fetchone()[0] or "")[:10]
+    finally:
+        db.close()
 
 
 def read(path):

@@ -13,6 +13,7 @@ import unittest
 import zipfile
 from unittest import mock
 
+import austria
 import build_search
 import czechia
 import feeds
@@ -73,16 +74,23 @@ def slovak_rows():
         return [line.rstrip("\n").split("\t") for line in rows][1:]
 
 
-def write_overture(folder, rows):
+def austrian_rows():
+    """As those of Slovakia, with the post town as the third of the four names: there is no region."""
+    with open(os.path.join(DATA, "austria.tsv"), encoding="utf-8") as rows:
+        return [("", *line.rstrip("\n").split("\t")) for line in rows][1:]
+
+
+def write_overture(folder, rows, read="2026-12-08"):
     """The file that overture.download writes."""
     import duckdb
 
     db = duckdb.connect()
-    db.execute("create table a (number text, street text, postcode text, address_levels struct(value text)[], lat double, lon double)")
+    db.execute("create table a (number text, street text, postcode text, address_levels struct(value text)[], lat double, lon double, "
+               "source_date text)")
     for region, town, part, street, number, postcode, lat, lon in rows:
         levels = [{"value": name} for name in (region, town, part) if name]
-        db.execute("insert into a values (?, ?, ?, ?, ?, ?)",
-                   [number, street or None, postcode or None, levels, float(lat), float(lon)])
+        db.execute("insert into a values (?, ?, ?, ?, ?, ?, ?)",
+                   [number, street or None, postcode or None, levels, float(lat), float(lon), read])
     db.execute(f"copy a to '{os.path.join(folder, 'overture.parquet')}' (format parquet)")
     db.close()
     with open(os.path.join(folder, "overture.json"), "w", encoding="utf-8") as about:
@@ -316,6 +324,72 @@ class SlovakiaTest(Folder):
             overture.newest_release(listing.format(""))
 
 
+class AustriaTest(Folder):
+    def build(self, rows, read=austria.SOURCE_READ):
+        write_overture(self.dir, rows, read)
+        report = build_search.build("at", self.dir, self.output, check_size=False)
+        header, self.places = search_pack.read(self.output)
+        return header, report
+
+    def address(self, town="Graz", post_town="Graz", street="Hauptstraße", number="1", postcode="8010"):
+        return "", town, post_town, street, number, postcode, 47.07, 15.44
+
+    def above(self, name):
+        """The names of the street or village and of what it belongs to."""
+        place, = [p for p in self.places if p.name == name and p.kind == ("street" if "aße" in name else "part")]
+        names = [place.name]
+        while place.parent is not None:
+            place = self.places[place.parent]
+            names.append(place.name)
+        return names
+
+    def test_the_credit_names_the_register_and_the_day_of_its_data(self):
+        header, report = self.build(austrian_rows())
+        self.assertEqual(("at", "AT", "de", "CC BY 4.0", "© Österreichisches Adressregister, Stichtagsdaten vom 01.04.2026"),
+                         tuple(header[k] for k in ("region", "country", "language", "licence", "attribution")))
+        self.assertIn("TrackPilot", header["changes"])
+        self.assertEqual(len(austrian_rows()), report["house numbers"] + report["addresses without a house number"])
+
+    def test_data_of_another_day_needs_another_credit(self):
+        with self.assertRaisesRegex(ValueError, "RECORD_DATE"):
+            self.build(austrian_rows(), read="2027-02-01")
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_a_village_without_streets_has_its_numbers(self):
+        self.build(austrian_rows())
+        self.assertEqual(["Aich", "Spittal an der Drau"], self.above("Aich"))
+        village = next(p for p in self.places if p.name == "Abfaltersbach" and p.kind == "part")
+        self.assertIn("a", [n.suffix for n in village.numbers])
+
+    def test_the_districts_of_vienna_come_from_the_postcodes(self):
+        self.build(austrian_rows())
+        self.assertEqual(["Favoritenstraße", "Favoriten", "Wien"], next(
+            self.up(p) for p in self.places if p.name == "Favoritenstraße" and self.up(p)[1] == "Favoriten"))
+        self.assertIn("Mariahilf", [p.name for p in self.places if p.kind == "part"])
+
+    def up(self, place):
+        return [place.name] + (self.up(self.places[place.parent]) if place.parent is not None else [])
+
+    def test_a_plot_is_no_house_number(self):
+        _, report = self.build([self.address(), self.address(number="GNR .126"), self.address(number="22 - 24")])
+        self.assertEqual(1, report["addresses without a house number"])
+        self.assertEqual(["", "22-24"], sorted(n.raw or "" for p in self.places for n in p.numbers))
+
+    def test_the_post_town_is_a_part_unless_it_is_the_municipality(self):
+        for town, post_town, part in (("Spittal an der Drau", "Spittal/Drau", "Spittal an der Drau"),
+                                      ("Sankt Pölten", "St.Pölten", "Sankt Pölten"), ("Gratwein-Straßengel", "Judendorf", "Judendorf")):
+            self.build([self.address(town, post_town)])
+            self.assertEqual(["Hauptstraße", part, town], self.above("Hauptstraße"))
+
+    def test_names_of_streets_and_of_villages(self):
+        for street in ("Wiener Straße", "Am Anger", "Feldg.", "Lände", "Hauptstraße Nord", "Straße 5", "Unterer Markt",
+                       "Straße des 21. April", "Bundesstraße B 17", "A 2 Südautobahn", "Hauptstraße, Mannersdorf",
+                       "Bahnhofstraße (Patendorf)"):
+            self.assertEqual(("Graz", street), austria._levels("Graz", "Graz", street, "8010"), street)
+        for village in ("Steinebrunn", "Oberndorf", "Aich", "St. Veit", "Ringelsdorf"):
+            self.assertEqual((village, ""), austria._levels("Graz", "Graz", village, "8010"), village)
+
+
 class FormatTest(Folder):
     # Any header and places will do here.
     HEADER = {"region": "sk", **slovakia.HEADER, "sources": []}
@@ -354,8 +428,8 @@ class FormatTest(Folder):
                 search_pack.write(self.output, self.HEADER, [bad])
 
     def test_the_packs_for_the_app_are_up_to_date(self):
-        for name in ("cz-small.tps", "sk-small.tps"):
-            write_small(self.dir)
+        write_small(self.dir)
+        for name in ("cz-small.tps", "sk-small.tps", "at-small.tps"):
             self.assertEqual(search_pack.read(os.path.join(DATA, name)), search_pack.read(self.path(name)),
                              "run python test_build_search.py --write")
 
@@ -391,9 +465,10 @@ def write_small(folder):
     with tempfile.TemporaryDirectory() as sources:
         write_sources(sources)
         build_search.build("cz", sources, os.path.join(folder, "cz-small.tps"), check_size=False)
-    with tempfile.TemporaryDirectory() as sources:
-        write_overture(sources, slovak_rows())
-        build_search.build("sk", sources, os.path.join(folder, "sk-small.tps"), check_size=False)
+    for region, rows in (("sk", slovak_rows()), ("at", austrian_rows())):
+        with tempfile.TemporaryDirectory() as sources:
+            write_overture(sources, rows)
+            build_search.build(region, sources, os.path.join(folder, region + "-small.tps"), check_size=False)
 
 
 if __name__ == "__main__":

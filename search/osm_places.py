@@ -62,6 +62,8 @@ _USEFUL_WITHOUT_NAME = {
            "hospital": "Nemocnice", "atm": "Bankomat"},
     "sk": {"fuel": "Čerpacia stanica", "charging_station": "Nabíjacia stanica", "pharmacy": "Lekáreň", "post_office": "Pošta",
            "hospital": "Nemocnica", "atm": "Bankomat"},
+    "de": {"fuel": "Tankstelle", "charging_station": "Ladestation", "pharmacy": "Apotheke", "post_office": "Post",
+           "hospital": "Krankenhaus", "atm": "Bankomat"},
 }
 # One place mapped twice, as a point and as its building, or a charging station for each car: about 100 m.
 _SAME_PLACE = 100
@@ -166,20 +168,23 @@ def places(items, language, groups=GROUPS):
             for p in kept], report
 
 
-REGIONS = {"cz": {"country": "CZ", "language": "cs"}, "sk": {"country": "SK", "language": "sk"}}
+REGIONS = {"cz": {"country": "CZ", "language": "cs"}, "sk": {"country": "SK", "language": "sk"},
+           "at": {"country": "AT", "language": "de"}}
 # The regions whose local names come from here; Czechia has them from the Geonames.
-WITH_LOCAL_NAMES = {"sk"}
+WITH_LOCAL_NAMES = {"sk", "at"}
 HEADER = {
     "licence": "ODbL 1.0", "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
     "attribution": "© OpenStreetMap contributors", "attribution_url": "https://www.openstreetmap.org/copyright",
     "changes": "Selected and simplified by TrackPilot.",
 }
-# What a complete extract has at least; those of December 2026 have 109 941 and 64 370 everyday places, and that of Slovakia
-# 129 978 local names.
+# What a complete extract has at least; those of December 2026 have 109 941, 64 370 and 164 420 everyday places, and those of
+# Slovakia and Austria 129 978 and 105 911 local names.
 EXPECTED = {
     "cz": {"fuel": 5_000, "stay": 7_000, "food": 20_000, "health": 4_500, "shop": 26_000, "service": 7_500, "office": 16_000},
     "sk": {"fuel": 1_700, "stay": 3_800, "food": 10_500, "health": 3_300, "shop": 17_000, "service": 6_300, "office": 9_500,
            "local names": 110_000},
+    "at": {"fuel": 7_300, "stay": 18_000, "food": 27_000, "health": 12_500, "shop": 36_500, "service": 18_000, "office": 20_000,
+           "local names": 90_000},
 }
 
 
