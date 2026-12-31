@@ -52,10 +52,10 @@ class ManifestTest(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(folder.name)
 
-    def update(self, github, entry, name="manifest.json", kind=""):
+    def update(self, github, entry, name="manifest.json", kind="", kinds=()):
         tag = f"{kind}{entry['id']}-{entry['version']}"
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            release.update_manifest(name, entry, tag, [CZ, SK], "o/r", github, wait=lambda seconds: None)
+            release.update_manifest(name, entry, tag, [CZ, SK], "o/r", github, wait=lambda seconds: None, kinds=kinds)
         return output.getvalue()
 
     def regions(self, github, name="manifest.json"):
@@ -100,6 +100,25 @@ class ManifestTest(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseError, "map-cz-2026-12-28. Upload it again by hand"):
                 self.update(github, SK, "map-manifest.json", "map-")
             self.assertFalse(github.files)
+
+    def test_the_packs_of_two_kinds_in_one_manifest(self):
+        name, kinds = "search-manifest.json", ("search-", "search-everyday-")
+        shops = {**SK, "id": "sk-everyday", "name": "Slovakia: shops and services"}
+
+        def add(github, entry, tag):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return release.update_manifest(name, entry, tag, [CZ, SK], "o/r", github, lambda seconds: None, kinds)
+
+        github = FakeGitHub({name: json.dumps({"format": 1, "regions": [CZ]})}, ["search-cz-2026-12-28"])
+        add(github, SK, "search-sk-2027-01-04")
+        add(github, shops, "search-everyday-sk-2027-01-04")
+        self.assertEqual([CZ, SK, shops], self.regions(github, name))
+
+        # The manifest is lost, and the only other release is the addresses of the same country.
+        github = FakeGitHub({}, ["search-sk-2027-01-04", "search-everyday-sk-2027-01-04"])
+        with self.assertRaisesRegex(release.ReleaseError, "search-sk-2027-01-04. Upload it again by hand"):
+            add(github, shops, "search-everyday-sk-2027-01-04")
+        self.assertFalse(github.files)
 
     def test_an_unknown_manifest_is_not_replaced(self):
         with self.assertRaises(release.ReleaseError):
@@ -263,9 +282,9 @@ class RegionsTest(unittest.TestCase):
         with open(os.path.join(workflows, "build-tiles.yml"), encoding="utf-8") as file:
             # A country by itself would not fit the others (trackpilot-android #287).
             self.assertNotIn("inputs:", file.read())
-        for name in ("build-pois.yml", "build-maps.yml"):
+        for name in ("build-pois.yml", "build-maps.yml", "build-search.yml"):
             with open(os.path.join(workflows, name), encoding="utf-8") as file:
-                options = re.search(r"options: \[(.*)\]", file.read()).group(1).split(", ")
+                options = re.search(r"options: \[(all, .*)\]", file.read()).group(1).split(", ")
             self.assertEqual(["all"] + [region["id"] for region in self.regions], options, name)
 
 

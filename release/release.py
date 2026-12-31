@@ -1,5 +1,5 @@
-"""Publishing of the data of the regions, shared by the builds of the tiles, the POI packs and the maps
-(trackpilot-android #288). The POI packs and the maps are published one region at a time; what they do here must not touch
+"""Publishing of the data of the regions, shared by the builds of the tiles, the POI packs, the maps and the search packs
+(trackpilot-android #288). All but the tiles are published one region at a time; what they do here must not touch
 the other regions. The tiles of all regions are packs of one joint graph and are published together (#287, ADR-0022).
 
     python release/release.py regions all|<id>           the matrix of a build, from regions.json
@@ -9,6 +9,7 @@ the other regions. The tiles of all regions are packs of one joint graph and are
     python release/release.py joint <manifest.json> <folder> <notes.md>
                                                          publishes <folder>/<id>/$ASSET of every region at once
 
+TAG_KINDS names the kinds of releases that share the manifest, when there are several: `search- search-everyday-`.
 `check` writes SIZE and SHA256 to $GITHUB_ENV; `manifest` reads them with REGION, REGION_NAME, VERSION, TAG and ASSET, and
 writes PREVIOUS_TAG, the release the manifest pointed at before, which `prune` keeps.
 `joint` needs ASSET, KEEP_RELEASES and GITHUB_RUN_NUMBER.
@@ -77,14 +78,18 @@ def with_regions(manifest, entries):
     return {**manifest, "regions": sorted([*others, *entries], key=lambda region: region["id"])}
 
 
-def others_published(tags, kind, built, regions):
-    """The tags of the dated releases of a kind (`map-` in `map-sk-2026-12-29`) that hold other regions than those built."""
-    ids = "|".join(re.escape(other["id"]) for other in regions if other["id"] not in built)
-    dated = re.compile(rf"{re.escape(kind)}({ids})-\d{{4}}-\d{{2}}-\d{{2}}(\.\d+)?")
-    return [other for other in tags if ids and dated.fullmatch(other)]
+def others_published(tags, kinds, built, regions):
+    """
+    The tags of the dated releases that should be in the same manifest: of one of the kinds (`map-` in `map-sk-2026-12-29`) and
+    of a region, without those whose tags begin with one of `built`, such as `map-sk-`.
+    """
+    prefixes = "|".join(re.escape(prefix) for kind in kinds for region in regions
+                        if (prefix := f"{kind}{region['id']}-") not in built)
+    dated = re.compile(rf"({prefixes})\d{{4}}-\d{{2}}-\d{{2}}(\.\d+)?")
+    return [other for other in tags if prefixes and dated.fullmatch(other)]
 
 
-def current_manifest(name, kind, built, regions, repository, run=gh):
+def current_manifest(name, kinds, built, regions, repository, run=gh):
     """
     The published manifest, or an empty one when there is none yet. A failed download is an error, and so is a missing
     manifest while other regions have releases (an upload that failed after deleting the old file): starting an empty one
@@ -92,7 +97,7 @@ def current_manifest(name, kind, built, regions, repository, run=gh):
     """
     releases = json.loads(run("release", "list", "--repo", repository, "--limit", "1000", "--json", "tagName"))
     tags = [release["tagName"] for release in releases]
-    others = others_published(tags, kind, built, regions)
+    others = others_published(tags, kinds, built, regions)
     missing = ReleaseError(f"{name} is missing in the release manifest, but there are {', '.join(others[:3])}. Upload it "
                            "again by hand: the log of the last build that wrote it has its text")
     if "manifest" not in tags:
@@ -109,15 +114,22 @@ def current_manifest(name, kind, built, regions, repository, run=gh):
     return json.loads(run("release", "download", "manifest", "--repo", repository, "--pattern", name, "--output", "-"))
 
 
-def update_manifest(name, entry, tag, regions, repository, run=gh, wait=time.sleep):
-    """Publishes the manifest with the entry of the release tag; returns the tag it pointed at before, "" for none."""
-    kind = tag[:tag.rindex(f"{entry['id']}-2")]
-    return update_regions(name, [entry], kind, regions, repository, run, wait).get(entry["id"], "")
+def update_manifest(name, entry, tag, regions, repository, run=gh, wait=time.sleep, kinds=()):
+    """
+    Publishes the manifest with the entry of the release tag; returns the tag it pointed at before, "" for none. The kinds
+    are those of all releases in this manifest, by default only that of the tag.
+    """
+    prefix = tag.removesuffix(entry["version"])
+    kinds = kinds or [prefix.removesuffix(entry["id"] + "-")]
+    return update_regions(name, [entry], kinds, {prefix}, regions, repository, run, wait).get(entry["id"], "")
 
 
-def update_regions(name, entries, kind, regions, repository, run=gh, wait=time.sleep):
-    """Publishes the manifest with all the entries in one step; returns the tags it pointed at before, by region."""
-    current = current_manifest(name, kind, {entry["id"] for entry in entries}, regions, repository, run)
+def update_regions(name, entries, kinds, built, regions, repository, run=gh, wait=time.sleep):
+    """
+    Publishes the manifest with all the entries in one step; returns the tags it pointed at before, by region. The tags of
+    the releases of the entries begin with one of `built`.
+    """
+    current = current_manifest(name, kinds, built, regions, repository, run)
     manifest = with_regions(current, entries)
     before = {region["id"]: region["url"].split("/")[-2] for region in current["regions"]}
     text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
@@ -184,7 +196,7 @@ def publish_joint(name, folder, asset, notes, regions, repository, keep, today, 
         entries.append({"id": region["id"], "name": region["name"], "version": version,
                         "url": f"https://github.com/{repository}/releases/download/{tag}/{asset}",
                         "size": size, "sha256": sha256, "graph": version})
-    before = update_regions(name, entries, "", regions, repository, run, wait)
+    before = update_regions(name, entries, [""], {f"{region}-" for region in paths}, regions, repository, run, wait)
     for region in paths:
         prune(f"{region}-", f"{region}-{version}", keep, repository, before.get(region, ""), run)
     return version
@@ -203,7 +215,8 @@ def main(arguments, env=os.environ):
             url = f"https://github.com/{env['GITHUB_REPOSITORY']}/releases/download/{env['TAG']}/{env['ASSET']}"
             entry = {"id": env["REGION"], "name": env["REGION_NAME"], "version": env["VERSION"], "url": url,
                      "size": int(env["SIZE"]), "sha256": env["SHA256"]}
-            previous = update_manifest(name, entry, env["TAG"], all_regions(), env["GITHUB_REPOSITORY"])
+            previous = update_manifest(name, entry, env["TAG"], all_regions(), env["GITHUB_REPOSITORY"],
+                                       kinds=env.get("TAG_KINDS", "").split())
             with open(env["GITHUB_ENV"], "a", encoding="utf-8") as file:
                 file.write(f"PREVIOUS_TAG={previous}\n")
         case ["prune", prefix]:

@@ -2,15 +2,15 @@
 
 Offline data for the [TrackPilot](https://github.com/dvdmchl/trackpilot-android) Android app, per region. Built from
 OpenStreetMap data: Valhalla routing tiles (decision: ADR-0011 and issue #88 of trackpilot-android), packs of
-points of interest (ADR-0014, issue #194) and vector maps (ADR-0015, issue #243). Built from data of the ČÚZK: search packs
-with addresses and local names (ADR-0020, issue #278); those with everyday places such as shops are from OpenStreetMap too
-(ADR-0021, issue #285). This repository holds only the build workflows and their releases; there is
+points of interest (ADR-0014, issue #194) and vector maps (ADR-0015, issue #243). Search packs
+with addresses are built from data of the ČÚZK and of Overture Maps (ADR-0020, issues #278 and #258); those with everyday places such as
+shops are from OpenStreetMap too (ADR-0021, issue #285). This repository holds only the build workflows and their releases; there is
 no server.
 
 ## What is published
 
-The regions are Czechia (`cz`) and Slovakia (`sk`), the entries of [`regions.json`](regions.json); the search packs exist for
-Czechia only.
+The regions are Czechia (`cz`) and Slovakia (`sk`), the entries of [`regions.json`](regions.json); the search packs of
+Slovakia can be built but are not published yet.
 
 - **Dated releases** `<region>-<version>` (for example `cz-2026-11-30`) with one asset, `valhalla_tiles.tar`: the
   region's pack of tiles, a tile extract like that of `valhalla_build_extract`. A release is never changed after it is published; a new build is a
@@ -156,12 +156,12 @@ java -Xmx6g -cp planetiler.jar map/MapBuild.java --download --osm_path=area.osm.
 ## Search packs
 
 - **Dated releases** `search-<region>-<version>` (for example `search-cz-2027-01-03`) with one asset, `search.tps`: the
-  municipalities, their parts, streets and all house numbers of the region, and the local names of hills, woods, fields,
-  waters and the like. About 19 MB for Czechia with 3 million house numbers. A release is never changed; the newest four of
+  municipalities, their parts, streets and all house numbers of the region, in Czechia also the local names of hills, woods, fields,
+  waters and the like. About 19 MB for Czechia with 3 million house numbers, 8 MB for Slovakia with 1.7 million. A release is never changed; the newest four of
   each region are kept.
 - **Dated releases** `search-everyday-<region>-<version>` with one asset, `search.tps`: the shops, places to eat, drink and stay,
   filling and charging stations, health, repair, services, offices, banks and post offices of the region. About 1.6 MB for Czechia
-  with 112 000 places. In the manifest they are the entry `<region>-everyday`. The newest four are kept.
+  with 110 000 places; 2.5 MB for Slovakia with 64 000 and, from OpenStreetMap too, 130 000 local names. In the manifest they are the entry `<region>-everyday`. The newest four are kept.
 - **`search-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every search build:
   <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/search-manifest.json>.
 
@@ -169,11 +169,14 @@ The format is described in trackpilot-android, `docs/architecture/search-pack-fo
 only; what is under another one goes into a pack of its own.
 
 [`.github/workflows/build-search.yml`](.github/workflows/build-search.yml) is started by hand for now, there is no schedule. It is
-apart from the other builds and makes one kind of pack, leaving the other as it is: `gh workflow run build-search.yml -f pack=addresses`
-or `-f pack=everyday`. For the addresses it:
+apart from the other builds and makes one kind of pack for one country or for all, leaving everything else as it is:
+`gh workflow run build-search.yml -f pack=addresses -f region=sk`, `-f pack=everyday`, `-f region=all`. When the published manifest cannot
+be downloaded, it fails and does not start an empty one. For the addresses it:
 
 1. runs the tests of the build (`python -m unittest` in `search/`, on the excerpts in `search/testdata/`);
-2. `search/feeds.py` downloads the newest files of the ČÚZK's ATOM feeds: the address points of
+2. downloads the sources (`search/build_search.py --download`). For Slovakia, `search/overture.py` reads the addresses from the newest
+   release of [Overture Maps](https://docs.overturemaps.org/guides/addresses/) (35 MB; a release is kept for about two months). For Czechia,
+   `search/feeds.py` gets the newest files of the ČÚZK's ATOM feeds: the address points of
    [RÚIAN](https://atom.cuzk.gov.cz/RUIAN-CSV-ADR-ST/RUIAN-CSV-ADR-ST.xml) (63 MB, new on the 1st of each month) and the
    [Geonames](https://atom.cuzk.gov.cz/GEONAMES-GPKG/GEONAMES-GPKG.xml) (36 MB);
 3. `search/build_search.py` writes the pack, unpacks it again and compares its counts with the sources. It fails when a source
@@ -182,7 +185,7 @@ or `-f pack=everyday`. For the addresses it:
 
 For the everyday places, steps 2 and 3 are: it downloads the region's extract from Geofabrik (or openstreetmap.fr),
 and [`search/osm_places.py`](search/osm_places.py) selects the places by their tags, leaves out those without a name and those mapped
-twice, writes the pack and reads it again. It fails when the extract has far fewer places than usual.
+twice, and everything beyond the state border, adds the local names of Slovakia (`search/osm_names.py`), writes the pack and reads it again. It fails when the extract has far fewer places than usual.
 
 The Geonames are taken in S-JTSK (EPSG 5514). In their ETRS89 edition of December 2026 every point lies about 117 m to the
 north-east; the S-JTSK edition agrees with OpenStreetMap.
@@ -190,10 +193,10 @@ north-east; the S-JTSK edition agrees with OpenStreetMap.
 To build a pack locally:
 
 ```sh
-pip install pyproj==3.8.0 osmium==4.4.0
+pip install pyproj==3.8.0 osmium==4.4.0 duckdb==2.0.1
 cd search && python -m unittest
-mkdir work && python feeds.py ruian work && python feeds.py geonames work
-python build_search.py --region cz --sources work --output search.tps
+mkdir work && python build_search.py --region sk --sources work --download
+python build_search.py --region sk --sources work --output search.tps
 python osm_places.py --region cz --extract czech-republic-latest.osm.pbf --output everyday/search.tps
 ```
 
@@ -201,7 +204,11 @@ python osm_places.py --region cz --extract czech-republic-latest.osm.pbf --outpu
 
 The search pack of Czechia with the addresses is made from RÚIAN and the Geonames, © [ČÚZK](https://geoportal.cuzk.gov.cz), selected, combined and
 converted to WGS 84. It is available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), like its sources, as its header
-and its release text say. `search/testdata/` also has a few addresses of Slovakia (CC0 1.0).
+and its release text say.
+
+The search pack of Slovakia with the addresses is made from [Overture Maps](https://overturemaps.org), whose Slovak addresses are those of
+the Ministerstvo vnútra Slovenskej republiky through [OpenAddresses](https://openaddresses.io), under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The pack is under CC0 1.0 too.
 
 The tiles, the POI packs and the maps are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
 [Open Database License (ODbL)](https://www.openstreetmap.org/copyright). So are the search packs of everyday places. Each POI pack

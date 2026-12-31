@@ -12,7 +12,8 @@ import zipfile
 
 import pyproj
 
-from search_pack import HouseNumber, Place
+import feeds
+from search_pack import HouseNumber, Place, importance
 
 HEADER = {
     "country": "CZ", "language": "cs", "licence": "CC BY 4.0",
@@ -25,6 +26,7 @@ SOURCES = {
               "https://geoportal.gov.cz/php/micka/record/basic/CZ-00025712-CUZK_SERIES-MD_RUIAN-CSV-ADR-ST"),
     "geonames": ("Geonames", "https://geoportal.gov.cz/php/micka/record/basic/CZ-CUZK-GEONAMES-V"),
 }
+SUFFIX = ".zip"
 # What a complete source has at least; the numbers of December 2026 are 3 024 881, 6 256, 86 777 and 400 966.
 EXPECTED = {"house numbers": 2_900_000, "municipalities": 6_200, "streets": 80_000, "geonames": 380_000}
 
@@ -58,6 +60,11 @@ class IncompleteSource(ValueError):
     pass
 
 
+def download(folder):
+    for name in SOURCES:
+        feeds.download(name, folder)
+
+
 def to_wgs84(points):
     """(lat, lon) in 1e-5 degree of S-JTSK points (x, y), both negative in Czechia; None stays None."""
     known = [p for p in points if p is not None]
@@ -80,10 +87,6 @@ def to_wgs84(points):
 def middle(positions):
     known = [p for p in positions if p]
     return (round(sum(p[0] for p in known) / len(known)), round(sum(p[1] for p in known) / len(known))) if known else None
-
-
-def importance(addresses):
-    return min(255, round(10 * math.log2(addresses + 1)))
 
 
 def clean(name):

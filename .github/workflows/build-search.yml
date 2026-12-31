@@ -1,5 +1,6 @@
-# Builds one kind of the search packs of TrackPilot's regions and publishes it: the addresses and local names
-# (trackpilot-android #278, ADR-0020) or the everyday places, such as shops, from OpenStreetMap (#285, ADR-0021). Each build is a
+# Builds one kind of the search packs of TrackPilot's regions and publishes it: the addresses, in Czechia with the local names
+# (trackpilot-android #278, ADR-0020), or what comes from OpenStreetMap: the everyday places, such as shops (#285, ADR-0021), and the
+# local names of the other countries (#258). Each build is a
 # dated release, `search-<region>-<version>` or `search-everyday-<region>-<version>`, with the pack `search.tps`; the release
 # `manifest` holds `search-manifest.json` with both kinds, which the app reads from
 # https://github.com/<owner>/<repo>/releases/download/manifest/search-manifest.json
@@ -17,6 +18,11 @@ on:
         type: choice
         options: [addresses, everyday]
         required: true
+      region:
+        description: Which country to build and publish; the others stay as they are
+        type: choice
+        options: [all, cz, sk]
+        default: all
 
 permissions:
   contents: write
@@ -24,37 +30,57 @@ permissions:
 concurrency:
   group: build-search
   cancel-in-progress: false
+  # Runs for single countries wait for each other; by default a new one replaces the one that waits.
+  queue: max
 
 env:
   # Dated search releases kept per region and kind; older ones are deleted. The manifest only points at the newest.
   KEEP_RELEASES: 4
   PYPROJ_VERSION: "3.8.0"
   OSMIUM_VERSION: "4.4.0"
+  DUCKDB_VERSION: "2.0.1"
 
 jobs:
+  # The countries of this run from regions.json.
+  regions:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      regions: ${{ steps.select.outputs.regions }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the publishing
+        working-directory: release
+        run: python3 -m unittest -v
+      - id: select
+        env:
+          WANTED: ${{ inputs.region }}
+        run: python3 release/release.py regions "$WANTED" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: regions
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
+      # One after the other: each replaces the manifest with its own entry added. A country that fails does not stop the others.
       max-parallel: 1
+      fail-fast: false
       matrix:
-        include:
-          - region: cz
-            name: Czechia
-            pbf: https://download.geofabrik.de/europe/czech-republic-latest.osm.pbf
-            # Taken when Geofabrik refuses the connection, as in the other builds.
-            pbf_mirror: https://download.openstreetmap.fr/extracts/europe/czech_republic-latest.osm.pbf
+        region: ${{ fromJSON(needs.regions.outputs.regions) }}
     env:
       GH_TOKEN: ${{ github.token }}
-      REGION: ${{ matrix.region }}
-      REGION_NAME: ${{ matrix.name }}
-      PBF_URL: ${{ matrix.pbf }}
-      PBF_MIRROR_URL: ${{ matrix.pbf_mirror }}
+      AREA: ${{ matrix.region.id }}
+      AREA_NAME: ${{ matrix.region.name }}
+      EXTRACT: ${{ matrix.region.extract }}
+      ASSET: search.tps
       # The id and name in the manifest and the start of the tags, by which old releases are deleted: neither kind's tags may
       # begin like those of the other.
-      PACK_ID: ${{ matrix.region }}${{ inputs.pack == 'everyday' && '-everyday' || '' }}
-      PACK_NAME: "${{ matrix.name }}${{ inputs.pack == 'everyday' && ': shops and services' || '' }}"
-      TAG_PREFIX: search-${{ inputs.pack == 'everyday' && 'everyday-' || '' }}${{ matrix.region }}-
+      REGION: ${{ matrix.region.id }}${{ inputs.pack == 'everyday' && '-everyday' || '' }}
+      REGION_NAME: "${{ matrix.region.name }}${{ inputs.pack == 'everyday' && ': shops and services' || '' }}"
+      TAG_PREFIX: search-${{ inputs.pack == 'everyday' && 'everyday-' || '' }}${{ matrix.region.id }}-
+      # Both kinds are in one manifest, so the releases of either say that there has to be one.
+      TAG_KINDS: search- search-everyday-
     steps:
       - uses: actions/checkout@v7
 
@@ -62,8 +88,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install pyproj and osmium
-        run: pip install "pyproj==$PYPROJ_VERSION" "osmium==$OSMIUM_VERSION"
+      - name: Install pyproj, osmium and DuckDB
+        run: pip install "pyproj==$PYPROJ_VERSION" "osmium==$OSMIUM_VERSION" "duckdb==$DUCKDB_VERSION"
 
       - name: Test the pack build
         working-directory: search
@@ -73,55 +99,40 @@ jobs:
         if: inputs.pack == 'addresses'
         run: |
           mkdir -p work
-          for source in ruian geonames; do
-            for attempt in 1 2 3 4 5; do
-              if python search/feeds.py "$source" work; then continue 2; fi
-              sleep $((attempt * 60))
-            done
-            echo "::error::$source could not be downloaded"
-            exit 1
+          for attempt in 1 2 3 4 5; do
+            if python search/build_search.py --region "$AREA" --sources work --download; then ls -l work; exit 0; fi
+            sleep $((attempt * 60))
           done
-          ls -l work
+          echo "::error::The sources of $AREA_NAME could not be downloaded"
+          exit 1
 
       # Fails, before anything is published, when a source is incomplete or the pack does not hold all of it.
       - name: Build the pack of the addresses
         if: inputs.pack == 'addresses'
         run: |
-          python search/build_search.py --region "$REGION" --sources work --output work/search.tps --report work/report.json
-          count() { jq -r --arg what "$1" '.[$what]' work/report.json; }
-          cat > notes.txt <<EOF
-          Addresses and local names of $REGION_NAME for the offline search of TrackPilot:
-          $(count municipalities) municipalities, $(count streets) streets, $(count "house numbers") house numbers and
-          $(count "local names") local names.
-
-          Made from RÚIAN ($(jq -r '.updated[:10]' work/ruian.json)) and the Geonames ($(jq -r '.updated[:10]' work/geonames.json)),
-          © ČÚZK, https://geoportal.cuzk.gov.cz , available under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ .
-          Changes: selected, combined and converted to WGS 84. The pack is available under the same licence. Built by
-          https://github.com/$GITHUB_REPOSITORY/blob/main/search/build_search.py .
-          EOF
+          python search/build_search.py --region "$AREA" --name "$AREA_NAME" --sources work --output work/search.tps \
+            --notes notes.txt
 
       - name: Download the OpenStreetMap extract
         if: inputs.pack == 'everyday'
         run: |
           mkdir -p work
-          fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o work/region.osm.pbf "$1"; }
-          if ! fetch "$PBF_URL"; then
-            echo "::warning::$PBF_URL not available, taking $PBF_MIRROR_URL"
-            fetch "$PBF_MIRROR_URL"
-            echo "PBF_URL=$PBF_MIRROR_URL" >> "$GITHUB_ENV"
-          fi
+          # The release notes name the extract that was used.
+          url="$(bash release/fetch-extract.sh "$EXTRACT" work/region.osm.pbf)"
+          echo "PBF_URL=$url" >> "$GITHUB_ENV"
           ls -l work
 
       # Fails, before anything is published, when the extract has far fewer places than usual.
       - name: Build the pack of the everyday places
         if: inputs.pack == 'everyday'
         run: |
-          python search/osm_places.py --region "$REGION" --extract work/region.osm.pbf --output work/search.tps --report work/report.json
+          python search/osm_places.py --region "$AREA" --extract work/region.osm.pbf --output work/search.tps --report work/report.json
           count() { jq -r --arg what "$1" '.[$what]' work/report.json; }
+          names="$(jq -r 'if ."local names" then ", \(."local names") local names" else "" end' work/report.json)"
           cat > notes.txt <<EOF
-          Everyday places of $REGION_NAME for the offline search of TrackPilot: $(count shop) shops, $(count food) places to
+          Everyday places of $AREA_NAME for the offline search of TrackPilot: $(count shop) shops, $(count food) places to
           eat and drink, $(count fuel) filling and charging stations, $(count stay) places to stay, $(count health) of health,
-          $(count service) of repair and services, $(count office) offices, banks and post offices.
+          $(count service) of repair and services, $(count office) offices, banks and post offices$names.
 
           Made from OpenStreetMap data of $(count "data date") ($PBF_URL), selected and simplified. This pack is a database derived
           from OpenStreetMap and is available under the Open Database License (ODbL) 1.0:
@@ -129,6 +140,9 @@ jobs:
           https://www.openstreetmap.org/copyright . Built by
           https://github.com/$GITHUB_REPOSITORY/blob/main/search/osm_places.py .
           EOF
+
+      - name: Check that the pack fits in a release
+        run: python3 release/release.py check work/search.tps
 
       - name: Choose the version
         run: |
@@ -140,41 +154,11 @@ jobs:
 
       - name: Publish the dated release
         run: |
-          pack=work/search.tps
-          echo "SIZE=$(stat -c %s "$pack")" >> "$GITHUB_ENV"
-          echo "SHA256=$(sha256sum "$pack" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          gh release create "$TAG" "$pack" --repo "$GITHUB_REPOSITORY" --title "Search $PACK_NAME $VERSION" \
+          gh release create "$TAG" work/search.tps --repo "$GITHUB_REPOSITORY" --title "Search $REGION_NAME $VERSION" \
             --notes-file notes.txt --latest=false
 
       - name: Update the search manifest
-        run: |
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/search.tps"
-          # Keeps the other regions and kinds of the current manifest; a missing manifest starts a new one.
-          if ! gh release download manifest --repo "$GITHUB_REPOSITORY" --pattern search-manifest.json --output current.json 2> /dev/null; then
-            echo '{"format": 1, "regions": []}' > current.json
-          fi
-          jq --arg id "$PACK_ID" --arg name "$PACK_NAME" --arg version "$VERSION" --arg url "$url" \
-             --argjson size "$SIZE" --arg sha256 "$SHA256" \
-             '.format = 1
-              | .regions = ([.regions[] | select(.id != $id)]
-                + [{id: $id, name: $name, version: $version, url: $url, size: $size, sha256: $sha256}]
-                | sort_by(.id))' current.json > search-manifest.json
-          cat search-manifest.json
-          if ! gh release view manifest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create manifest --repo "$GITHUB_REPOSITORY" --title "Manifest" --latest=false \
-              --notes "manifest.json lists the newest routing tiles of each region, search-manifest.json the newest search packs. Each is replaced by its build."
-          fi
-          gh release upload manifest search-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+        run: python3 release/release.py manifest search-manifest.json
 
       - name: Delete old search releases
-        run: |
-          # By publication: createdAt is the date of the tagged commit, the same for all builds of an unchanged main. The
-          # release just published is one of those kept, whatever its date. The list is read first, so that a failed
-          # request fails the step.
-          old_tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,publishedAt \
-            --jq "[.[] | select(.tagName | startswith(\"$TAG_PREFIX\")) | select(.tagName != \"$TAG\")]
-                  | sort_by(.publishedAt) | reverse | .[$((KEEP_RELEASES - 1)):] | .[].tagName")"
-          for tag in $old_tags; do
-            echo "Deleting $tag"
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-          done
+        run: python3 release/release.py prune "$TAG_PREFIX"

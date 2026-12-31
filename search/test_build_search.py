@@ -16,7 +16,9 @@ from unittest import mock
 import build_search
 import czechia
 import feeds
+import overture
 import search_pack
+import slovakia
 from search_pack import HouseNumber, Place, house_number
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata")
@@ -65,43 +67,26 @@ def write_geonames(path, rows, srs=5514, without=(), new_table=False):
     os.remove(file)
 
 
-def slovak_places():
-    """A second country in the same format: no districts, a village without streets, numbers such as 1729/32."""
-    with open(os.path.join(DATA, "slovakia.tsv"), encoding="utf-8") as lines:
-        rows = [line.rstrip("\n").split("\t") for line in lines][1:]
-    places, index = [], {}
-    numbers = collections.defaultdict(list)
-    for region, town, part, street, number, _, lat, lon in rows:
-        numbers[region, town, part or town, street].append(
-            house_number(number, position=(round(float(lat) * 1e5), round(float(lon) * 1e5))))
-
-    def add(key, kind, name, parent, inside, own=()):
-        if key not in index:
-            index[key] = len(places)
-            places.append(Place(kind, name, index.get(parent), czechia.middle(n.position for n in inside),
-                                czechia.importance(len(inside)), None, list(own)))
-
-    def under(*start):
-        return [n for key, group in numbers.items() if key[:len(start)] == start for n in group]
-
-    for key in sorted(numbers):
-        region, town, part, street = key
-        add(key[:1], "region", region, None, under(region))
-        add(key[:2], "municipality", town, key[:1], under(region, town))
-        add(key[:3], "part", part, key[:2], under(region, town, part), numbers.get((region, town, part, ""), ()))
-        if street:
-            add(key, "street", street, key[:3], numbers[key], numbers[key])
-    return places
+def slovak_rows():
+    """(region, municipality, part, street, number, postcode, lat, lon)"""
+    with open(os.path.join(DATA, "slovakia.tsv"), encoding="utf-8") as rows:
+        return [line.rstrip("\n").split("\t") for line in rows][1:]
 
 
-SLOVAKIA = {
-    "region": "sk", "country": "SK", "language": "sk", "licence": "CC0 1.0",
-    "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "attribution": "Ministerstvo vnútra Slovenskej republiky, OpenAddresses, Overture Maps",
-    "attribution_url": "https://docs.overturemaps.org/attribution", "changes": "Selected and combined by TrackPilot.",
-    "sources": [{"name": "Overture Maps, addresses", "url": "https://docs.overturemaps.org/guides/addresses/",
-                 "data_date": "2026-12-16"}],
-}
+def write_overture(folder, rows):
+    """The file that overture.download writes."""
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("create table a (number text, street text, postcode text, address_levels struct(value text)[], lat double, lon double)")
+    for region, town, part, street, number, postcode, lat, lon in rows:
+        levels = [{"value": name} for name in (region, town, part) if name]
+        db.execute("insert into a values (?, ?, ?, ?, ?, ?)",
+                   [number, street or None, postcode or None, levels, float(lat), float(lon)])
+    db.execute(f"copy a to '{os.path.join(folder, 'overture.parquet')}' (format parquet)")
+    db.close()
+    with open(os.path.join(folder, "overture.json"), "w", encoding="utf-8") as about:
+        json.dump({"url": "s3://bucket/", "size": 1, "updated": "2026-12-16.0"}, about)
 
 
 class Folder(unittest.TestCase):
@@ -256,24 +241,90 @@ class BrokenSourceTest(Folder):
             self.fails("does not hold what the sources have")
 
 
-class FormatTest(Folder):
-    def test_a_second_country_needs_no_new_version(self):
-        places = slovak_places()
-        search_pack.write(self.output, SLOVAKIA, places)
-        header, again = search_pack.read(self.output)
-        self.assertEqual((1, "sk", "SK", "CC0 1.0"), tuple(header[k] for k in ("version", "region", "country", "licence")))
-        self.assertEqual([(p.kind, p.name, p.parent) for p in places], [(p.kind, p.name, p.parent) for p in again])
-        village = next(p for p in again if p.kind == "part" and p.name == "Baka")
+class SlovakiaTest(Folder):
+    def build(self, rows, **options):
+        write_overture(self.dir, rows)
+        report = build_search.build("sk", self.dir, self.output, **{"check_size": False, **options})
+        header, self.places = search_pack.read(self.output)
+        return header, report
+
+    def above(self, place):
+        names = []
+        while place.parent is not None:
+            place = self.places[place.parent]
+            names.append((place.kind, place.name))
+        return names
+
+    def village(self, name, lat, lon=17.5, count=12, part="", street=""):
+        return [("Žilinský", name, part, street, str(number), "01001", lat, lon) for number in range(1, count + 1)]
+
+    def test_the_same_format_with_its_own_licence(self):
+        rows = slovak_rows()
+        header, report = self.build(rows)
+        self.assertEqual((1, "sk", "SK", "sk", "CC0 1.0"),
+                         tuple(header[k] for k in ("version", "region", "country", "language", "licence")))
+        self.assertEqual("2026-12-16", header["sources"][0]["data_date"])
+        self.assertEqual(len(rows), sum(len(p.numbers) for p in self.places))
+        village = next(p for p in self.places if p.kind == "part" and p.name == "Baka")
         self.assertEqual(8, len(village.numbers))
-        self.assertIsNone(village.postcode)
-        street = next(p for p in again if p.name == "Kammerhofská")
+        street = next(p for p in self.places if p.name == "Kammerhofská")
         self.assertIn((1729, 32), [(n.main, n.second) for n in street.numbers])
+        self.assertEqual([("part", "Banská Štiavnica"), ("municipality", "Banská Štiavnica"), ("region", "Banskobystrický kraj")],
+                         self.above(street))
+        self.assertIn(f"{report['house numbers']} house numbers.", build_search.notes("Slovakia", self.output, report))
+
+    def test_the_parts_of_the_two_big_cities_are_no_municipalities(self):
+        self.build(slovak_rows())
+        street = next(p for p in self.places if p.name == "Hlavná")
+        self.assertEqual([("part", "Staré Mesto"), ("municipality", "Košice"), ("region", "Košický kraj")], self.above(street))
+
+    def test_municipalities_of_one_name_are_told_apart_by_the_distance(self):
+        # The second has a village 5 km away, and one address of the first lies on the other side of the country.
+        lost = [("Žilinský", "Selce", "", "", "99", "01001", 48.9, 21.0)]
+        _, report = self.build(self.village("Selce", 48.8, count=20) + self.village("Selce", 49.2)
+                               + self.village("Selce", 49.245) + lost)
+        towns = [p for p in self.places if p.kind == "municipality"]
+        self.assertEqual([(4920000, 24), (4880000, 21)], [(p.position[0], sum(
+            len(part.numbers) for part in self.places if part.parent == self.places.index(p))) for p in towns])
+        self.assertEqual(2, report["municipalities told apart"])
+
+    def test_a_town_is_at_its_centre_and_not_between_its_villages(self):
+        self.build(self.village("Mesto", 49.0, part="Mesto", street="Hlavná") + self.village("Mesto", 49.05, count=30, part="Ves"))
+        town, = [p for p in self.places if p.kind == "municipality"]
+        self.assertEqual(4900000, town.position[0])
+        self.assertEqual(["Mesto", "Ves"], [p.name for p in self.places if p.kind == "part"])
+
+    def test_an_incomplete_source_leaves_the_last_pack(self):
+        with open(self.output, "w", encoding="utf-8") as last:
+            last.write("the last pack")
+        for rows, options, error in (
+                (slovak_rows(), {"check_size": True}, "Only 36 house numbers"),
+                ([("Žilinský", "Ves", "", "", "1", "", 50.1, 14.4)], {}, "not in Slovakia"),
+                ([("Žilinský", "", "", "Dlhá", "1", "", 49.0, 18.4)], {}, "has no region, municipality")):
+            with self.assertRaisesRegex(ValueError, error):
+                self.build(rows, **options)
+        with open(self.output, encoding="utf-8") as last:
+            self.assertEqual("the last pack", last.read())
+
+    def test_the_newest_release(self):
+        listing = """<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Prefix>release/</Prefix>{}
+            </ListBucketResult>"""
+        folders = "".join(f"<CommonPrefixes><Prefix>release/{name}/</Prefix></CommonPrefixes>"
+                          for name in ("2026-11-18.0", "2026-12-16.0", "2026-12-16.1", "beta"))
+        self.assertEqual("2026-12-16.1", overture.newest_release(listing.format(folders)))
+        with self.assertRaisesRegex(ValueError, "no release"):
+            overture.newest_release(listing.format(""))
+
+
+class FormatTest(Folder):
+    # Any header and places will do here.
+    HEADER = {"region": "sk", **slovakia.HEADER, "sources": []}
 
     def test_every_form_of_a_number_comes_back(self):
         numbers = [HouseNumber(12, 0, "", False, (5000000, 1500000)), HouseNumber(12, 0, "", True, (4999000, 1500500)),
                    HouseNumber(300, 25, "a", False, None), HouseNumber(300, 26, "", False, (5000001, 1499999)),
                    HouseNumber(raw="12-14 blok Č", position=(5000002, 1500003))]
-        search_pack.write(self.output, SLOVAKIA, [Place("part", "X", position=(5000000, 1500000), numbers=numbers)])
+        search_pack.write(self.output, self.HEADER, [Place("part", "X", position=(5000000, 1500000), numbers=numbers)])
         _, (place,) = search_pack.read(self.output)
         self.assertCountEqual(numbers, place.numbers)
 
@@ -290,8 +341,9 @@ class FormatTest(Folder):
         return number.main, number.second, number.suffix
 
     def test_the_same_input_gives_the_same_file(self):
-        search_pack.write(self.output, SLOVAKIA, slovak_places())
-        search_pack.write(self.path("again.tps"), SLOVAKIA, slovak_places())
+        write_overture(self.dir, slovak_rows())
+        for output in (self.output, self.path("again.tps")):
+            build_search.build("sk", self.dir, output, check_size=False)
         with open(self.output, "rb") as one, open(self.path("again.tps"), "rb") as two:
             self.assertEqual(one.read(), two.read())
 
@@ -299,7 +351,7 @@ class FormatTest(Folder):
         for bad in (Place("street", "a\tb"), Place("road", "x"), Place("part", "x", parent=0), Place("part", "x", rank=300),
                     Place("part", "x", numbers=[HouseNumber(1)])):
             with self.assertRaises(ValueError):
-                search_pack.write(self.output, SLOVAKIA, [bad])
+                search_pack.write(self.output, self.HEADER, [bad])
 
     def test_the_packs_for_the_app_are_up_to_date(self):
         for name in ("cz-small.tps", "sk-small.tps"):
@@ -339,7 +391,9 @@ def write_small(folder):
     with tempfile.TemporaryDirectory() as sources:
         write_sources(sources)
         build_search.build("cz", sources, os.path.join(folder, "cz-small.tps"), check_size=False)
-    search_pack.write(os.path.join(folder, "sk-small.tps"), SLOVAKIA, slovak_places())
+    with tempfile.TemporaryDirectory() as sources:
+        write_overture(sources, slovak_rows())
+        build_search.build("sk", sources, os.path.join(folder, "sk-small.tps"), check_size=False)
 
 
 if __name__ == "__main__":

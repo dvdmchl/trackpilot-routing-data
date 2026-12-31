@@ -1,5 +1,6 @@
 """The everyday places of a region from OpenStreetMap: shops, fuel, food, accommodation, health, services and offices
-(trackpilot-android #285). They are under the ODbL, so they are a search pack of their own (ADR-0020).
+(trackpilot-android #285), and the local names of a country that has no better source for them (#258, osm_names.py). They are
+under the ODbL, so they are a search pack of their own (ADR-0020). What lies beyond the border is left out.
 
     python osm_places.py --region cz --extract czech-republic.osm.pbf --output search.tps [--groups fuel shop ...]
 
@@ -8,12 +9,13 @@ Needs osmium (pip install osmium==4.4.0), which the pack of the addresses does n
 import argparse
 import collections
 import json
-import math
 import os
 import sys
 
+import border
+import osm_names
 import search_pack
-from search_pack import Place
+from search_pack import Place, metres
 
 # The groups that a build can take or leave, by the kinds of the pack.
 GROUPS = ("fuel", "stay", "food", "health", "shop", "service", "office")
@@ -58,6 +60,8 @@ _CALLED_BY_OPERATOR = {"fuel", "charging_station", "bank", "atm", "post_office",
 _USEFUL_WITHOUT_NAME = {
     "cs": {"fuel": "Čerpací stanice", "charging_station": "Nabíjecí stanice", "pharmacy": "Lékárna", "post_office": "Pošta",
            "hospital": "Nemocnice", "atm": "Bankomat"},
+    "sk": {"fuel": "Čerpacia stanica", "charging_station": "Nabíjacia stanica", "pharmacy": "Lekáreň", "post_office": "Pošta",
+           "hospital": "Nemocnica", "atm": "Bankomat"},
 }
 # One place mapped twice, as a point and as its building, or a charging station for each car: about 100 m.
 _SAME_PLACE = 100
@@ -101,18 +105,13 @@ def named(tags, language, position):
     return source and Named(kind, value, known[source], brand or operator, source, position)
 
 
-def _metres(a, b):
-    """Positions in 1e-5 degree."""
-    return math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0] / 1e5))) * 1.112
-
-
 def without_doubles(places):
     """Each place once. Of two with the same type and name near each other the first stays."""
     kept = collections.defaultdict(list)
     result = []
     for place in places:
         same = kept[place.type, place.name.casefold()]
-        if not any(_metres(place.position, other) < _SAME_PLACE for other in same):
+        if not any(metres(place.position, other) < _SAME_PLACE for other in same):
             same.append(place.position)
             result.append(place)
     return result
@@ -126,27 +125,38 @@ def _middle(locations):
     return (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2
 
 
-def read(extract):
-    """(tags, position in 1e-5 degree) of every object of the extract that may be a place, points first."""
+def read(extract, only=KEYS):
+    """
+    (tags, position in 1e-5 degree, end points) of every object of the extract with one of the keys `only`, points first. The
+    end points are the numbers of the first and the last node of an open line, such as a stream, else none.
+    """
     import osmium  # Here, so that the mapping of the tags can be used without it.
 
-    keys = osmium.filter.KeyFilter(*KEYS)
+    keys = osmium.filter.KeyFilter(*only)
     for item in osmium.FileProcessor(extract).with_locations().with_areas(keys).with_filter(keys):
+        ends = ()
         if item.is_node():
             at = _middle([item.location])
         elif item.is_way():
-            at = _middle(node.location for node in item.nodes)
+            if item.is_closed():
+                at = _middle(node.location for node in item.nodes)
+            else:
+                # On the line: the middle of the box around a bent valley may be on the hill beside it.
+                known = [node.location for node in item.nodes if node.location.valid()]
+                at = _middle(known[len(known) // 2:][:1])
+                if at:
+                    ends = item.nodes[0].ref, item.nodes[-1].ref
         elif item.is_area() and not item.from_way():
             at = _middle(node.location for ring in item.outer_rings() for node in ring)
         else:
             continue  # An area made from a way came as the way.
         if at:
-            yield dict(item.tags), (round(at[0] * 1e5), round(at[1] * 1e5))
+            yield dict(item.tags), (round(at[0] * 1e5), round(at[1] * 1e5)), ends
 
 
 def places(items, language, groups=GROUPS):
     """(places, report) of the items that `read` gives; the kinds of `groups` only."""
-    found = [place for tags, position in items if (place := named(tags, language, position)) and place.kind in groups]
+    found = [place for tags, position, _ in items if (place := named(tags, language, position)) and place.kind in groups]
     kept = without_doubles(found)
     kept.sort(key=lambda p: (GROUPS.index(p.kind), p.type, p.name, p.position))
     report = {"places": len(kept), "mapped twice": len(found) - len(kept),
@@ -156,14 +166,21 @@ def places(items, language, groups=GROUPS):
             for p in kept], report
 
 
-REGIONS = {"cz": {"country": "CZ", "language": "cs"}}
+REGIONS = {"cz": {"country": "CZ", "language": "cs"}, "sk": {"country": "SK", "language": "sk"}}
+# The regions whose local names come from here; Czechia has them from the Geonames.
+WITH_LOCAL_NAMES = {"sk"}
 HEADER = {
     "licence": "ODbL 1.0", "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
     "attribution": "© OpenStreetMap contributors", "attribution_url": "https://www.openstreetmap.org/copyright",
     "changes": "Selected and simplified by TrackPilot.",
 }
-# What a complete extract has at least; the extract of December 2026 has 111 885 places in all groups.
-EXPECTED = {"fuel": 5_000, "stay": 7_000, "food": 20_000, "health": 4_500, "shop": 26_000, "service": 7_500, "office": 16_000}
+# What a complete extract has at least; those of December 2026 have 109 941 and 64 370 everyday places, and that of Slovakia
+# 129 978 local names.
+EXPECTED = {
+    "cz": {"fuel": 5_000, "stay": 7_000, "food": 20_000, "health": 4_500, "shop": 26_000, "service": 7_500, "office": 16_000},
+    "sk": {"fuel": 1_700, "stay": 3_800, "food": 10_500, "health": 3_300, "shop": 17_000, "service": 6_300, "office": 9_500,
+           "local names": 110_000},
+}
 
 
 def data_date(extract):
@@ -183,8 +200,18 @@ def data_date(extract):
 def build(region, extract, output, groups=GROUPS, check_size=True):
     """Writes the pack and returns the report; writes nothing when the extract has too little."""
     about = REGIONS[region]
-    found, report = places(read(extract), about["language"], groups)
-    few = {kind: report[kind] for kind in groups if check_size and report[kind] < EXPECTED[kind]}
+    inside = border.read(extract, about["country"])
+
+    def items(keys):
+        return (item for item in read(extract, keys) if item[1] in inside)
+
+    found, report = places(items(KEYS), about["language"], groups)
+    if region in WITH_LOCAL_NAMES:
+        names, more = osm_names.places(items(osm_names.KEYS), about["language"])
+        found += names
+        report.update(more)
+    few = {kind: report[kind] for kind, least in EXPECTED[region].items()
+           if check_size and kind in {*groups, "local names"} and report[kind] < least}
     if few or not found:
         raise ValueError(f"The extract has too few places: {few}")
     header = {"region": region, **about, **HEADER, "sources": [

@@ -13,6 +13,39 @@
   <node id="11" version="1" lat="50.7300" lon="14.1001"><tag k="amenity" v="charging_station"/><tag k="operator" v="ČEZ"/></node>
   <node id="12" version="1" lat="50.7400" lon="14.1000"><tag k="highway" v="bus_stop"/><tag k="name" v="Nádraží"/></node>
   <node id="13" version="1" lat="50.7500" lon="14.1000"><tag k="healthcare" v="doctor"/><tag k="name" v="MUDr. Nová"/></node>
+  <node id="20" version="1" lat="50.6500" lon="14.0500"/>
+  <node id="21" version="1" lat="50.6500" lon="14.2500"/>
+  <node id="22" version="1" lat="50.8000" lon="14.2500"/>
+  <node id="23" version="1" lat="50.8000" lon="14.0500"/>
+  <node id="24" version="1" lat="48.8000" lon="17.0000"/>
+  <node id="25" version="1" lat="48.8000" lon="17.4000"/>
+  <node id="26" version="1" lat="49.0000" lon="17.4000"/>
+  <node id="27" version="1" lat="49.0000" lon="17.0000"/>
+  <node id="30" version="1" lat="50.8100" lon="14.1000"><tag k="shop" v="bakery"/><tag k="name" v="Bäckerei"/></node>
+  <node id="31" version="1" lat="48.9000" lon="17.1000"><tag k="amenity" v="fuel"/></node>
+  <node id="32" version="1" lat="48.9010" lon="17.1000"><tag k="shop" v="convenience"/><tag k="name" v="Potraviny Ľubka"/><tag k="name:cs" v="Potraviny Lubka"/></node>
+  <node id="33" version="1" lat="48.9000" lon="16.9990"><tag k="shop" v="supermarket"/><tag k="name" v="Za hranicí"/></node>
+  <node id="34" version="1" lat="48.9500" lon="17.2000"><tag k="natural" v="peak"/><tag k="name" v="Veľký Tŕň"/><tag k="ele" v="768"/></node>
+  <node id="35" version="1" lat="48.9500" lon="17.2100"><tag k="place" v="locality"/><tag k="name" v="Pod Tŕňom"/></node>
+  <node id="36" version="1" lat="48.9510" lon="17.2110"><tag k="place" v="locality"/><tag k="name" v="Pod Tŕňom"/></node>
+  <node id="37" version="1" lat="48.9600" lon="17.2200"><tag k="place" v="hamlet"/><tag k="name" v="Kopanice"/></node>
+  <node id="38" version="1" lat="48.9700" lon="17.2200"><tag k="place" v="village"/><tag k="name" v="Lúčky"/></node>
+  <node id="40" version="1" lat="48.9000" lon="17.2000"/>
+  <node id="41" version="1" lat="48.9050" lon="17.2050"/>
+  <node id="42" version="1" lat="48.9100" lon="17.2100"/>
+  <node id="43" version="1" lat="48.9300" lon="17.2300"/>
+  <node id="44" version="1" lat="48.9400" lon="17.2400"/>
+  <node id="45" version="1" lat="48.8500" lon="17.3000"/>
+  <node id="46" version="1" lat="48.8510" lon="17.3000"/>
+  <node id="47" version="1" lat="48.8500" lon="17.3010"/>
   <way id="1" version="1"><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="2"/><tag k="building" v="retail"/><tag k="shop" v="supermarket"/><tag k="name" v="Kaufland"/></way>
   <way id="2" version="1"><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="2"/><tag k="tourism" v="camp_site"/><tag k="name" v="Kemp"/></way>
+  <way id="3" version="1"><nd ref="20"/><nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="20"/><tag k="boundary" v="administrative"/></way>
+  <way id="4" version="1"><nd ref="24"/><nd ref="25"/><nd ref="26"/><nd ref="27"/><nd ref="24"/><tag k="boundary" v="administrative"/></way>
+  <way id="5" version="1"><nd ref="40"/><nd ref="41"/><nd ref="99"/><nd ref="42"/><tag k="waterway" v="stream"/><tag k="name" v="Ľubotínka"/></way>
+  <way id="6" version="1"><nd ref="42"/><nd ref="43"/><nd ref="44"/><tag k="waterway" v="stream"/><tag k="name" v="Ľubotínka"/></way>
+  <way id="7" version="1"><nd ref="45"/><nd ref="46"/><nd ref="47"/><nd ref="45"/><tag k="natural" v="water"/><tag k="name" v="Štrkovisko"/></way>
+  <way id="8" version="1"><tag k="waterway" v="stream"/><tag k="name" v="Bez bodov"/></way>
+  <relation id="1" version="1"><member type="way" ref="3" role="outer"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="2"/><tag k="ISO3166-1" v="CZ"/><tag k="name" v="Česko"/></relation>
+  <relation id="2" version="1"><member type="way" ref="4" role="outer"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="2"/><tag k="ISO3166-1" v="SK"/><tag k="name" v="Slovensko"/></relation>
 </osm>

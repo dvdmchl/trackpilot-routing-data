@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import border
+import osm_names
 import osm_places
 import search_pack
 
@@ -46,6 +48,57 @@ class TagsTest(unittest.TestCase):
             self.assertIsNone(osm_places.classify(tags), tags)
 
 
+class LocalNamesTest(unittest.TestCase):
+    def names(self, *items):
+        return osm_names.places(items, "sk")
+
+    def test_kinds(self):
+        for kind, tags in (("field", {"place": "locality"}), ("locality", {"place": "hamlet"}), ("hill", {"natural": "peak"}),
+                           ("valley", {"natural": "valley"}), ("terrain", {"natural": "saddle"}),
+                           ("water", {"waterway": "stream"}), ("nature", {"boundary": "national_park"}),
+                           ("transport", {"aeroway": "aerodrome"})):
+            self.assertEqual(kind, osm_names.classify(tags)[0], tags)
+        for tags in ({"place": "village"}, {"natural": "tree"}, {"waterway": "ditch"}, {"boundary": "administrative"}):
+            self.assertIsNone(osm_names.classify(tags), tags)
+
+    def test_two_valleys_of_one_name_are_two_places(self):
+        valley = {"natural": "valley", "name": "Suchá dolina"}
+        found, _ = self.names((valley, (4890000, 1720000), (1, 2)), (valley, (4892400, 1720000), (8, 9)),
+                              (valley, (4893000, 1720000), (9, 10)))
+        self.assertEqual(2, len(found))
+
+    def test_a_stream_in_pieces_is_one_place_on_it(self):
+        stream = {"waterway": "stream", "name": "Biela voda"}
+        found, report = self.names((stream, (4890000, 1720000), (1, 2)), (stream, (4895000, 1720000), (2, 3)),
+                                   (stream, (4900000, 1720000), (3, 4)), (stream, (4950000, 1720000), (8, 9)))
+        self.assertEqual([(4895000, 1720000), (4950000, 1720000)], [p.position for p in found])
+        self.assertEqual(2, report["local names mapped twice or in pieces"])
+
+    def test_fields_of_one_name_apart_are_two(self):
+        field = {"place": "locality", "name": "Dolné lúky"}
+        found, _ = self.names((field, (4890000, 1720000), ()), (field, (4890100, 1720000), ()), (field, (4892000, 1720000), ()))
+        self.assertEqual(2, len(found))
+
+    def test_a_high_peak_counts_more(self):
+        peaks = [({"natural": "peak", "name": name, **more}, (4890000, 1720000), ())
+                 for name, more in (("A", {"ele": "2655"}), ("B", {"ele": "cca 700"}), ("C", {}), ("D", {"ele": "1346"}))]
+        self.assertEqual([60, 16, 16, 37], [p.rank for p in self.names(*peaks)[0]])
+
+
+class BorderTest(unittest.TestCase):
+    def test_inside_outside_and_in_a_hole(self):
+        country = border.Border([[(0, 0), (0, 9000), (9000, 9000), (9000, 0), (0, 0)],
+                                 [(3000, 3000), (3000, 5000), (5000, 5000), (5000, 3000), (3000, 3000)]])
+        for inside in ((1, 1), (4000, 1000), (8999, 8999), (3000, 2999)):
+            self.assertIn(inside, country)
+        for outside in ((-1, 1), (4000, 4000), (4000, 9001), (9001, 1), (4000, -1)):
+            self.assertNotIn(outside, country)
+
+    def test_an_extract_without_the_country(self):
+        with self.assertRaisesRegex(ValueError, "border of AT"):
+            border.read(EXTRACT, "AT")
+
+
 class BuildTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -55,8 +108,8 @@ class BuildTest(unittest.TestCase):
         date.start()
         self.addCleanup(date.stop)
 
-    def build(self, **options):
-        report = osm_places.build("cz", EXTRACT, self.output, check_size=False, **options)
+    def build(self, region="cz", **options):
+        report = osm_places.build(region, EXTRACT, self.output, check_size=False, **options)
         return report, *search_pack.read(self.output)
 
     def test_every_place_once_with_the_best_name(self):
@@ -73,6 +126,16 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(("cz", "ODbL 1.0", "2026-12-28"),
                          (header["region"], header["licence"], header["sources"][0]["data_date"]))
 
+    def test_slovakia_has_its_own_names_and_the_local_ones_but_nothing_beyond_the_border(self):
+        report, header, places = self.build("sk")
+        self.assertEqual([
+            ("fuel", "Čerpacia stanica"), ("shop", "Potraviny Ľubka"), ("field", "Pod Tŕňom"), ("hill", "Veľký Tŕň"),
+            ("locality", "Kopanice"), ("water", "Ľubotínka"), ("water", "Štrkovisko"),
+        ], [(p.kind, p.name) for p in places])
+        self.assertEqual((2, 5), (report["places"], report["local names"]))
+        self.assertEqual(("sk", "SK", "sk", "ODbL 1.0"),
+                         tuple(header[key] for key in ("region", "country", "language", "licence")))
+
     def test_only_the_wanted_groups(self):
         _, _, places = self.build(groups=("shop", "stay"))
         self.assertEqual({"shop", "stay"}, {p.kind for p in places})
@@ -82,6 +145,8 @@ class BuildTest(unittest.TestCase):
             last.write("the last pack")
         with self.assertRaisesRegex(ValueError, "too few places"):
             osm_places.build("cz", EXTRACT, self.output)
+        with self.assertRaisesRegex(ValueError, "too few places.*local names"):
+            osm_places.build("sk", EXTRACT, self.output)
         with open(self.output, encoding="utf-8") as last:
             self.assertEqual("the last pack", last.read())
 

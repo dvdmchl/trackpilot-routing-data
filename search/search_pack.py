@@ -4,6 +4,7 @@ ADR-0020). The format is described in trackpilot-android, docs/architecture/sear
 import dataclasses
 import gzip
 import json
+import math
 import os
 import re
 import struct
@@ -55,6 +56,16 @@ def house_number(text, registration=False, position=None):
     if not found or int(found[1]) == 0 or found[2] and int(found[2]) == 0:
         return HouseNumber(registration=registration, position=position, raw=text)
     return HouseNumber(int(found[1]), int(found[2] or 0), found[3], registration, position)
+
+
+def importance(addresses):
+    """The rank of a settlement or street with so many addresses."""
+    return min(255, round(10 * math.log2(addresses + 1)))
+
+
+def metres(a, b):
+    """The distance of two positions in 1e-5 degree."""
+    return math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0] / 1e5))) * 1.112
 
 
 def _varint(out, value):
