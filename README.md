@@ -9,8 +9,7 @@ no server.
 
 ## What is published
 
-The regions are Czechia (`cz`) and Slovakia (`sk`), the entries of [`regions.json`](regions.json); the search packs of
-Slovakia can be built but are not published yet.
+The regions are Czechia (`cz`) and Slovakia (`sk`), the entries of [`regions.json`](regions.json).
 
 - **Dated releases** `<region>-<version>` (for example `cz-2026-11-30`) with one asset, `valhalla_tiles.tar`: the
   region's pack of tiles, a tile extract like that of `valhalla_build_extract`. A release is never changed after it is published; a new build is a
