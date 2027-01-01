@@ -9,7 +9,7 @@ no server.
 
 ## What is published
 
-The regions are Czechia (`cz`), Slovakia (`sk`) and Austria (`at`), the entries of [`regions.json`](regions.json).
+The regions are Czechia (`cz`), Slovakia (`sk`), Austria (`at`) and, with search packs only, Poland (`pl`), the entries of [`regions.json`](regions.json).
 
 - **Dated releases** `<region>-<version>` (for example `cz-2026-11-30`) with one asset, `valhalla_tiles.tar`: the
   region's pack of tiles, a tile extract like that of `valhalla_build_extract`. A release is never changed after it is published; a new build is a
@@ -37,18 +37,20 @@ The builds of the tiles, the POI packs and the maps share two things:
   [Geofabrik](https://download.geofabrik.de/) and, after `=`, at [openstreetmap.fr](https://download.openstreetmap.fr/extracts/),
   which is taken when Geofabrik cannot be reached, and the extracts of the neighbours within 30 km for the map. A new region
   also needs its area `map/regions/<id>.poly` (see [Vector maps](#vector-maps)) and its id in the `options` of the workflows of the POI packs, the maps and the search packs.
+  A region with `"only": "search"` (Poland, trackpilot-android #258) has search packs and nothing else: the builds of the tiles, the POI packs
+  and the maps, scheduled or by hand, leave it out. It needs no neighbours and no `.poly`. To add the rest later, remove `only`.
 - [`release/release.py`](release/release.py) does what must not go wrong for the other regions. It stops the build before
   anything is published when the file is empty or over the limit of a release asset (2 GiB): such a country has to be split
   into parts. It puts the region into the manifest and keeps the others; when the published manifest cannot be read, or
   is missing though other regions have releases, the build fails instead of starting a new one. A failed upload is tried again
-  three times; the text of the manifest is in the log, to be uploaded by hand if all fail. It deletes only old releases of the same region and kind. Its tests run first
+  three times; the text of the manifest is in the log, to be uploaded by hand if all fail. It deletes only old releases of the same region and kind. It also tells each workflow its regions: `release.py regions <tiles|pois|maps|search> <all|id>`, and for the joint graph `release.py extracts tiles`. Its tests run first
   (`cd release && python -m unittest`).
 
-The schedule builds the POI packs and the maps of every region, one after the other; a region that fails does not stop the next. By hand
+The schedule builds the POI packs and the maps of every region that has them, one after the other; a region that fails does not stop the next. By hand
 a single one can be built, and the others stay as they are: `gh workflow run build-pois.yml -f region=sk`, and the same for
 `build-maps.yml`. Without `-f region` all are built. Runs of one workflow wait for each other.
 
-The tiles are different: all regions are built as one graph and published together (trackpilot-android #287, ADR-0022), so that a route can
+The tiles are different: all regions that have them are built as one graph and published together (trackpilot-android #287, ADR-0022), so that a route can
 cross a border. A single country cannot be built, and when one fails nothing is published.
 
 ## Build of the tiles
@@ -156,11 +158,11 @@ java -Xmx6g -cp planetiler.jar map/MapBuild.java --download --osm_path=area.osm.
 
 - **Dated releases** `search-<region>-<version>` (for example `search-cz-2027-01-03`) with one asset, `search.tps`: the
   municipalities, their parts, streets and all house numbers of the region, in Czechia also the local names of hills, woods, fields,
-  waters and the like. About 19 MB for Czechia with 3 million house numbers, 8 MB for Slovakia with 1.7 million, 12 MB for Austria with 2.5 million. A release is never changed; the newest four of
+  waters and the like. About 19 MB for Czechia with 3 million house numbers, 8 MB for Slovakia with 1.7 million, 12 MB for Austria with 2.5 million, 41 MB for Poland with 8.6 million. A release is never changed; the newest four of
   each region are kept.
 - **Dated releases** `search-everyday-<region>-<version>` with one asset, `search.tps`: the shops, places to eat, drink and stay,
   filling and charging stations, health, repair, services, offices, banks and post offices of the region. About 1.6 MB for Czechia
-  with 110 000 places; 2.5 MB for Slovakia with 64 000 and, from OpenStreetMap too, 130 000 local names; 3.8 MB for Austria with 164 000 and 106 000 local names. In the manifest they are the entry `<region>-everyday`. The newest four are kept.
+  with 110 000 places; 2.5 MB for Slovakia with 64 000 and, from OpenStreetMap too, 130 000 local names; 3.8 MB for Austria with 164 000 and 106 000 local names; 6.5 MB for Poland with 357 000 and 132 000 local names. In the manifest they are the entry `<region>-everyday`. The newest four are kept.
 - **`search-manifest.json`** in the release `manifest`, in the format of `manifest.json`, replaced by every search build:
   <https://github.com/dvdmchl/trackpilot-routing-data/releases/download/manifest/search-manifest.json>.
 
@@ -173,8 +175,8 @@ apart from the other builds and makes one kind of pack for one country or for al
 be downloaded, it fails and does not start an empty one. For the addresses it:
 
 1. runs the tests of the build (`python -m unittest` in `search/`, on the excerpts in `search/testdata/`);
-2. downloads the sources (`search/build_search.py --download`). For Slovakia and Austria, `search/overture.py` reads the addresses from the newest
-   release of [Overture Maps](https://docs.overturemaps.org/guides/addresses/) (35 and 45 MB; a release is kept for about two months). For Czechia,
+2. downloads the sources (`search/build_search.py --download`). For Slovakia, Austria and Poland, `search/overture.py` reads the addresses from the newest
+   release of [Overture Maps](https://docs.overturemaps.org/guides/addresses/) (35, 45 and 158 MB, only the rows of that country; a release is kept for about two months). For Czechia,
    `search/feeds.py` gets the newest files of the ČÚZK's ATOM feeds: the address points of
    [RÚIAN](https://atom.cuzk.gov.cz/RUIAN-CSV-ADR-ST/RUIAN-CSV-ADR-ST.xml) (63 MB, new on the 1st of each month) and the
    [Geonames](https://atom.cuzk.gov.cz/GEONAMES-GPKG/GEONAMES-GPKG.xml) (36 MB);
@@ -185,8 +187,9 @@ be downloaded, it fails and does not start an empty one. For the addresses it:
 4. publishes the dated release, updates `search-manifest.json` and deletes the region's search releases beyond four.
 
 For the everyday places, steps 2 and 3 are: it downloads the region's extract from Geofabrik (or openstreetmap.fr),
-and [`search/osm_places.py`](search/osm_places.py) selects the places by their tags, leaves out those without a name and those mapped
-twice, and everything beyond the state border, adds the local names of Slovakia and Austria (`search/osm_names.py`), writes the pack and reads it again. It fails when the extract has far fewer places than usual.
+and [`search/osm_places.py`](search/osm_places.py) writes a small extract with only the objects it needs, because osmium would hold the position of every
+node in memory, more than 10 GB for Poland (now about 2 GB for any country). From it the build selects the places by their tags, leaves out those without a name and those mapped
+twice, and everything beyond the state border, adds the local names of Slovakia, Austria and Poland (`search/osm_names.py`), writes the pack and reads it again. It fails when the extract has far fewer places than usual.
 
 The Geonames are taken in S-JTSK (EPSG 5514). In their ETRS89 edition of December 2026 every point lies about 117 m to the
 north-east; the S-JTSK edition agrees with OpenStreetMap.
@@ -215,6 +218,11 @@ The search pack of Austria with the addresses is made from the
 [address register](https://www.bev.gv.at/Services/Produkte/Adressregister/Oesterreichisches-Adressregister.html) of the BEV, which Overture Maps has through
 OpenAddresses: © Österreichisches Adressregister, Stichtagsdaten vom 01.04.2026, selected and combined, available under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The search pack of Poland with the addresses is made from the state register of addresses (PRG) of the
+[Główny Urząd Geodezji i Kartografii](https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/), which Overture Maps has through OpenAddresses. There are
+[no conditions to access and use](https://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply); the pack names the
+source all the same and has no conditions of its own.
 
 The tiles, the POI packs and the maps are derived from OpenStreetMap data, © OpenStreetMap contributors, available under the
 [Open Database License (ODbL)](https://www.openstreetmap.org/copyright). So are the search packs of everyday places. Each POI pack

@@ -14,10 +14,11 @@ import sys
 
 import austria
 import czechia
+import poland
 import search_pack
 import slovakia
 
-REGIONS = {"cz": czechia, "sk": slovakia, "at": austria}
+REGIONS = {"cz": czechia, "sk": slovakia, "at": austria, "pl": poland}
 
 
 def build(region, sources, output, check_size=True):
@@ -33,6 +34,7 @@ def build(region, sources, output, check_size=True):
     draft = output + ".draft"
     try:
         search_pack.write(draft, header, places)
+        del places  # Both copies of a big country would take gigabytes.
         _, again = search_pack.read(draft)
         counted = {
             "house numbers": sum(len(p.numbers) for p in again),

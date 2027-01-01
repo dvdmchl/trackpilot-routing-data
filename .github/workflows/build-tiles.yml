@@ -61,7 +61,7 @@ jobs:
       - name: Download the OpenStreetMap extracts and their outlines
         run: |
           mkdir -p work/pbf work/outlines work/valhalla
-          python -c 'import json; [print(r["id"], r["extract"]) for r in json.load(open("regions.json"))]' > work/regions.txt
+          python release/release.py extracts tiles > work/regions.txt
           # All extracts from Geofabrik, or all from openstreetmap.fr: those of one place are from about the same moment.
           fetch_all() {
             : > work/sources.txt

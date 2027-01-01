@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 import release
 
@@ -264,28 +265,58 @@ class RegionsTest(unittest.TestCase):
             self.regions = json.load(file)
 
     def test_one_country_or_all(self):
-        self.assertEqual(["sk"], [region["id"] for region in release.selected(self.regions, "sk")])
-        self.assertEqual(self.regions, release.selected(self.regions, "all"))
+        self.assertEqual(["sk"], [region["id"] for region in release.selected(self.regions, "maps", "sk")])
+        self.assertEqual(self.regions, release.selected(self.regions, "search", "all"))
         with self.assertRaises(release.ReleaseError):
-            release.selected(self.regions, "xx")
+            release.selected(self.regions, "search", "xx")
+        with self.assertRaisesRegex(release.ReleaseError, "no build"):
+            release.selected(self.regions, "map", "sk")
+
+    def test_a_country_with_search_data_only_is_in_no_other_build(self):
+        self.assertEqual(["pl"], [region["id"] for region in release.selected(self.regions, "search", "pl")])
+        for build in ("tiles", "pois", "maps"):
+            self.assertEqual(["cz", "sk", "at"], [region["id"] for region in release.selected(self.regions, build, "all")])
+            with self.assertRaisesRegex(release.ReleaseError, "no region 'pl'"):
+                release.selected(self.regions, build, "pl")
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            release.main(["extracts", "tiles"])
+        self.assertEqual(["cz", "sk", "at"], [line.split()[0] for line in printed.getvalue().splitlines()])
+
+    def test_the_joint_graph_is_published_without_it(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(release, "publish_joint") as publish:
+            notes = os.path.join(folder, "notes.md")
+            with open(notes, "w", encoding="utf-8") as file:
+                file.write("x")
+            release.main(["joint", "manifest.json", folder, notes], {
+                "ASSET": "a", "GITHUB_REPOSITORY": "o/r", "KEEP_RELEASES": "2", "GITHUB_RUN_NUMBER": "1"})
+        self.assertEqual(["cz", "sk", "at"], [region["id"] for region in publish.call_args.args[4]])
 
     def test_every_region_has_what_the_builds_need(self):
         folder = os.path.dirname(release.REGIONS)
         self.assertEqual(len(self.regions), len({region["id"] for region in self.regions}))
         for region in self.regions:
             self.assertRegex(region["id"], r"^[a-z0-9][a-z0-9-]{0,31}$")
-            self.assertTrue(os.path.exists(os.path.join(folder, "map", "regions", region["id"] + ".poly")), region["id"])
-            self.assertEqual({"id", "name", "extract", "neighbours"}, region.keys())
+            if "only" in region:
+                self.assertIn(region["only"], release.BUILDS)
+                self.assertEqual({"id", "name", "extract", "only"}, region.keys())
+            else:
+                self.assertTrue(os.path.exists(os.path.join(folder, "map", "regions", region["id"] + ".poly")), region["id"])
+                self.assertEqual({"id", "name", "extract", "neighbours"}, region.keys())
 
     def test_the_workflows_offer_every_region(self):
         workflows = os.path.join(os.path.dirname(release.REGIONS), ".github", "workflows")
         with open(os.path.join(workflows, "build-tiles.yml"), encoding="utf-8") as file:
             # A country by itself would not fit the others (trackpilot-android #287).
-            self.assertNotIn("inputs:", file.read())
-        for name in ("build-pois.yml", "build-maps.yml", "build-search.yml"):
-            with open(os.path.join(workflows, name), encoding="utf-8") as file:
-                options = re.search(r"options: \[(all, .*)\]", file.read()).group(1).split(", ")
-            self.assertEqual(["all"] + [region["id"] for region in self.regions], options, name)
+            text = file.read()
+            self.assertNotIn("inputs:", text)
+            self.assertIn("release.py extracts tiles >", text)
+            self.assertNotIn("regions.json", text)
+        for build in ("pois", "maps", "search"):
+            with open(os.path.join(workflows, f"build-{build}.yml"), encoding="utf-8") as file:
+                text = file.read()
+            options = re.search(r"options: \[(all, .*)\]", text).group(1).split(", ")
+            self.assertEqual(["all"] + [region["id"] for region in release.of_build(self.regions, build)], options, build)
+            self.assertIn(f'release.py regions {build} "$WANTED"', text)
 
 
 if __name__ == "__main__":

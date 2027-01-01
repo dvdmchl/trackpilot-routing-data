@@ -1,0 +1,41 @@
+voivodeship	gmina	town	street	number	postcode	lat	lon
+mazowieckie	Warszawa	Warszawa	Aleje Jerozolimskie	44	00-024	52.2304228	21.0129254
+mazowieckie	Warszawa	Warszawa	Aleje Jerozolimskie	54	00-024	52.228617	21.0032825
+mazowieckie	Warszawa	Warszawa	Aleje Jerozolimskie	65/79	00-697	52.2276927	21.0036283
+mazowieckie	Warszawa	Warszawa	ulica Marszałkowska	1	00-624	52.2143273	21.0209531
+mazowieckie	Warszawa	Warszawa	ulica Marszałkowska	10/16	00-590	52.2157042	21.0206475
+mazowieckie	Warszawa	Warszawa	ulica Marszałkowska	104/122	00-026	52.2321591	21.0108396
+dolnośląskie	Kudowa-Zdrój	Kudowa-Zdrój	Zdrojowa	1	57-350	50.4354231	16.2379546
+dolnośląskie	Kudowa-Zdrój	Kudowa-Zdrój	Zdrojowa	10	57-350	50.4359626	16.2385868
+dolnośląskie	Kudowa-Zdrój	Kudowa-Zdrój	Zdrojowa	20	57-350	50.438392	16.2398465
+dolnośląskie	Kudowa-Zdrój	Kudowa-Zdrój	Zdrojowa	25	57-350	50.4396916	16.2398033
+małopolskie	Kraków	Kraków	św. Anny	1	31-008	50.0615172	19.9351379
+małopolskie	Kraków	Kraków	św. Anny	12	31-008	50.0620871	19.9333462
+małopolskie	Kraków	Kraków	św. Anny	6	31-008	50.0616069	19.9345397
+małopolskie	Zakopane	Zakopane	Krupówki	1	34-500	49.2967658	19.9487808
+małopolskie	Zakopane	Zakopane	Krupówki	12	34-500	49.2948583	19.9505848
+małopolskie	Zakopane	Zakopane	Krupówki	2	34-500	49.2962936	19.9491371
+małopolskie	Zakopane	Zakopane	Krupówki	20	34-500	49.2944937	19.9523807
+dolnośląskie	Bolesławiec	Nowa Wieś		1	59-700	51.3229508	15.6077743
+dolnośląskie	Bolesławiec	Nowa Wieś		12	59-700	51.3299183	15.6096213
+dolnośląskie	Bolesławiec	Nowa Wieś		15	59-700	51.3308245	15.6069929
+dolnośląskie	Bolesławiec	Nowa Wieś		2	59-700	51.3232794	15.6078262
+małopolskie	Łapsze Niżne	Łapszanka	Cicha	1	34-442	49.3539429	20.1896848
+małopolskie	Łapsze Niżne	Łapszanka	Cicha	5	34-442	49.3535649	20.1894324
+małopolskie	Łapsze Niżne	Łapszanka	Do Doliny	12	34-442	49.3446084	20.2040263
+dolnośląskie	Wrocław	Wrocław	ul. Grunwaldzka	1	50-335	51.1148791	17.0553607
+dolnośląskie	Długołęka	Kiełczów	Akacjowa	64Ł	55-093	51.1391449	17.184963
+dolnośląskie	Długołęka	Kiełczów	Mleczna	2Ł	55-093	51.1425993	17.1778492
+dolnośląskie	Długołęka	Kiełczówek	Storczykowa	12Ł	51-311	51.1170699	17.1767262
+lubelskie	Grabowiec	Grabowiec	Partyzantów	test	22-425	50.8201792	23.5407346
+warmińsko-mazurskie	Olsztyn	Olsztyn	Leśna	2	10-173	53.7815006	20.4649545
+warmińsko-mazurskie	Olsztyn	Olsztyn	Polna	2	10-059	53.7690627	20.4700884
+śląskie	Olsztyn	Olsztyn	Leśna	1	42-256	50.7455366	19.2624492
+śląskie	Olsztyn	Olsztyn	Leśna	2	42-256	50.7455741	19.2628953
+śląskie	Olsztyn	Olsztyn	Leśna	3	42-256	50.7452714	19.2624252
+śląskie	Olsztyn	Olsztyn	Polna	1	42-256	50.7512215	19.2648433
+śląskie	Olsztyn	Olsztyn	Polna	2	42-256	50.7509485	19.2648894
+śląskie	Olsztyn	Olsztyn	Polna	3	42-256	50.7509908	19.2647596
+śląskie	Olsztyn	Olsztyn	Zielona	1	42-256	50.7506208	19.2673529
+śląskie	Olsztyn	Olsztyn	Zielona	2	42-256	50.7505594	19.2671721
+śląskie	Olsztyn	Olsztyn	Zielona	3	42-256	50.7505065	19.2672684

@@ -8,5 +8,7 @@ Small excerpts of real data, for the tests of the build and of the app's reader:
   OpenAddresses), CC0 1.0.
 - `austria.tsv`: addresses of Austria from Overture Maps 2026-12-16.0, © Österreichisches Adressregister, Stichtagsdaten vom
   01.04.2026 (OpenAddresses), CC BY 4.0, selected.
-- `everyday.osm`: a few made-up objects with the tags of OpenStreetMap, around the made-up borders of three countries.
-- `cz-small.tps`, `sk-small.tps`, `at-small.tps`: the packs made of them by `python test_build_search.py --write`.
+- `poland.tsv`: addresses of Poland from Overture Maps 2026-12-16.0 (Główny Urząd Geodezji i Kartografii, state register of borders,
+  through OpenAddresses), "No conditions to access and use", selected.
+- `everyday.osm`: a few made-up objects with the tags of OpenStreetMap, around the made-up borders of four countries.
+- `cz-small.tps`, `sk-small.tps`, `at-small.tps`, `pl-small.tps`: the packs made of them by `python test_build_search.py --write`.

@@ -38,6 +38,14 @@
   <node id="55" version="1" lat="48.7010" lon="16.1000"><tag k="shop" v="bakery"/><tag k="name" v="Bäckerei Groß"/></node>
   <node id="56" version="1" lat="48.7100" lon="16.2000"><tag k="natural" v="peak"/><tag k="name" v="Hoher Bühel"/><tag k="ele" v="512"/></node>
   <node id="57" version="1" lat="48.7000" lon="16.4010"><tag k="shop" v="supermarket"/><tag k="name" v="Hinter der Grenze"/></node>
+  <node id="60" version="1" lat="50.0000" lon="19.0000"/>
+  <node id="61" version="1" lat="50.0000" lon="19.4000"/>
+  <node id="62" version="1" lat="50.2000" lon="19.4000"/>
+  <node id="63" version="1" lat="50.2000" lon="19.0000"/>
+  <node id="64" version="1" lat="50.1000" lon="19.1000"><tag k="amenity" v="fuel"/></node>
+  <node id="65" version="1" lat="50.1010" lon="19.1000"><tag k="shop" v="convenience"/><tag k="name" v="Żabka"/><tag k="brand" v="Żabka"/></node>
+  <node id="66" version="1" lat="50.1100" lon="19.2000"><tag k="natural" v="peak"/><tag k="name" v="Łysa Góra"/><tag k="ele" v="595"/></node>
+  <node id="67" version="1" lat="50.1000" lon="19.4010"><tag k="shop" v="supermarket"/><tag k="name" v="Za granicą"/></node>
   <node id="40" version="1" lat="48.9000" lon="17.2000"/>
   <node id="41" version="1" lat="48.9050" lon="17.2050"/>
   <node id="42" version="1" lat="48.9100" lon="17.2100"/>
@@ -55,7 +63,9 @@
   <way id="7" version="1"><nd ref="45"/><nd ref="46"/><nd ref="47"/><nd ref="45"/><tag k="natural" v="water"/><tag k="name" v="Štrkovisko"/></way>
   <way id="8" version="1"><tag k="waterway" v="stream"/><tag k="name" v="Bez bodov"/></way>
   <way id="9" version="1"><nd ref="50"/><nd ref="51"/><nd ref="52"/><nd ref="53"/><nd ref="50"/><tag k="boundary" v="administrative"/></way>
+  <way id="10" version="1"><nd ref="60"/><nd ref="61"/><nd ref="62"/><nd ref="63"/><nd ref="60"/><tag k="boundary" v="administrative"/></way>
   <relation id="1" version="1"><member type="way" ref="3" role="outer"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="2"/><tag k="ISO3166-1" v="CZ"/><tag k="name" v="Česko"/></relation>
   <relation id="2" version="1"><member type="way" ref="4" role="outer"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="2"/><tag k="ISO3166-1" v="SK"/><tag k="name" v="Slovensko"/></relation>
   <relation id="3" version="1"><member type="way" ref="9" role="outer"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="2"/><tag k="ISO3166-1" v="AT"/><tag k="name" v="Österreich"/></relation>
+  <relation id="4" version="1"><member type="way" ref="10" role="outer"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="2"/><tag k="ISO3166-1" v="PL"/><tag k="name" v="Polska"/></relation>
 </osm>

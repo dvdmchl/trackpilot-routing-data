@@ -2,7 +2,8 @@
 (trackpilot-android #288). All but the tiles are published one region at a time; what they do here must not touch
 the other regions. The tiles of all regions are packs of one joint graph and are published together (#287, ADR-0022).
 
-    python release/release.py regions all|<id>           the matrix of a build, from regions.json
+    python release/release.py regions <build> all|<id>   the matrix of a build (tiles, pois, maps or search), from regions.json
+    python release/release.py extracts <build>           the id and the extract of each of its regions, one a line
     python release/release.py check <file>               fails when the file does not fit in a release asset
     python release/release.py manifest <manifest.json>   puts the region into the manifest, keeping the others
     python release/release.py prune <tag prefix>         deletes the oldest dated releases of the region
@@ -43,11 +44,21 @@ def gh(*arguments):
     return done.stdout
 
 
-def selected(regions, wanted):
-    """The regions of a build: all of them, or the one with the id wanted."""
-    chosen = [region for region in regions if wanted in ("all", region["id"])]
+BUILDS = ("tiles", "pois", "maps", "search")
+
+
+def of_build(regions, build):
+    """The regions that `build` makes data of: a region that names one build in `only` is left out of all others."""
+    if build not in BUILDS:
+        raise ReleaseError(f"There is no build {build!r}, only {', '.join(BUILDS)}")
+    return [region for region in regions if region.get("only", build) == build]
+
+
+def selected(regions, build, wanted):
+    """The regions of a run of `build`: all it has, or the one with the id wanted."""
+    chosen = [region for region in of_build(regions, build) if wanted in ("all", region["id"])]
     if not chosen:
-        raise ReleaseError(f"There is no region {wanted!r} in regions.json")
+        raise ReleaseError(f"There is no region {wanted!r} for the build of the {build} in regions.json")
     return chosen
 
 
@@ -204,8 +215,11 @@ def publish_joint(name, folder, asset, notes, regions, repository, keep, today, 
 
 def main(arguments, env=os.environ):
     match arguments:
-        case ["regions", wanted]:
-            print("regions=" + json.dumps(selected(all_regions(), wanted), ensure_ascii=False))
+        case ["regions", build, wanted]:
+            print("regions=" + json.dumps(selected(all_regions(), build, wanted), ensure_ascii=False))
+        case ["extracts", build]:
+            for region in of_build(all_regions(), build):
+                print(region["id"], region["extract"])
         case ["check", path]:
             size, sha256 = check(path)
             print(f"{path} has {size} bytes")
@@ -225,7 +239,7 @@ def main(arguments, env=os.environ):
             with open(notes, encoding="utf-8") as file:
                 text = file.read()
             today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-            publish_joint(name, folder, env["ASSET"], text, all_regions(), env["GITHUB_REPOSITORY"],
+            publish_joint(name, folder, env["ASSET"], text, of_build(all_regions(), "tiles"), env["GITHUB_REPOSITORY"],
                           int(env["KEEP_RELEASES"]), today, env["GITHUB_RUN_NUMBER"])
         case _:
             raise ReleaseError(__doc__)

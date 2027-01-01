@@ -80,6 +80,12 @@ def austrian_rows():
         return [("", *line.rstrip("\n").split("\t")) for line in rows][1:]
 
 
+def polish_rows():
+    """As those of Slovakia, with the voivodeship, the gmina and the town."""
+    with open(os.path.join(DATA, "poland.tsv"), encoding="utf-8") as rows:
+        return [line.rstrip("\n").split("\t") for line in rows][1:]
+
+
 def write_overture(folder, rows, read="2026-12-08"):
     """The file that overture.download writes."""
     import duckdb
@@ -390,6 +396,63 @@ class AustriaTest(Folder):
             self.assertEqual((village, ""), austria._levels("Graz", "Graz", village, "8010"), village)
 
 
+class PolandTest(Folder):
+    def build(self, rows, **options):
+        write_overture(self.dir, rows)
+        report = build_search.build("pl", self.dir, self.output, **{"check_size": False, **options})
+        header, self.places = search_pack.read(self.output)
+        return header, report
+
+    def address(self, region="opolskie", town="Opole", part="Opole", street="Długa", number="1"):
+        return region, town, part, street, number, "45-001", 50.67, 17.92
+
+    def above(self, place):
+        return [place.name] + (self.above(self.places[place.parent]) if place.parent is not None else [])
+
+    def numbers(self, street):
+        return [n.raw or f"{n.main}{n.suffix}" for p in self.places if p.name == street for n in p.numbers]
+
+    def test_the_source_and_its_conditions(self):
+        header, report = self.build(polish_rows())
+        self.assertEqual(("pl", "PL", "pl", "No conditions to access and use"),
+                         tuple(header[k] for k in ("region", "country", "language", "licence")))
+        self.assertIn("Główny Urząd Geodezji i Kartografii", header["attribution"])
+        self.assertEqual((len(polish_rows()) - 1, 1), (report["house numbers"], report["addresses without a house number"]))
+        self.assertIn("No conditions to access and use: https://", build_search.notes("Poland", self.output, report))
+
+    def test_a_village_without_streets_has_its_numbers_and_its_municipality(self):
+        self.build(polish_rows())
+        village, = [p for p in self.places if p.name == "Nowa Wieś"]
+        self.assertEqual(["Nowa Wieś", "Bolesławiec", "województwo dolnośląskie"], self.above(village))
+        self.assertEqual(["1", "2", "12", "15"], self.numbers("Nowa Wieś"))
+
+    def test_towns_of_one_name_in_two_voivodeships_are_two(self):
+        self.build(polish_rows())
+        self.assertEqual([["Olsztyn", "województwo warmińsko-mazurskie"], ["Olsztyn", "województwo śląskie"]],
+                         sorted(self.above(p) for p in self.places if p.name == "Olsztyn" and p.kind == "municipality"))
+
+    def test_a_building_with_two_numbers_keeps_them_as_written(self):
+        self.build(polish_rows())
+        self.assertCountEqual(["1", "10/16", "104/122"], self.numbers("Marszałkowska"))
+        self.assertEqual(["64Ł"], self.numbers("Akacjowa"))
+        self.assertEqual([], self.numbers("Partyzantów"))  # "test"
+
+    def test_the_word_for_a_street_is_left_out(self):
+        names = ("ul. Długa", "ulica Długa", "UL.Długa", "Długa", "Ulicka", "ulica", "Aleja Długa")
+        self.build([self.address(street=name, number=str(i + 1)) for i, name in enumerate(names)])
+        self.assertEqual({"Długa": 4, "Ulicka": 1, "ulica": 1, "Aleja Długa": 1},
+                         {p.name: len(p.numbers) for p in self.places if p.kind == "street"})
+
+    def test_an_incomplete_source_writes_nothing(self):
+        for rows, options, error in (
+                (polish_rows(), {"check_size": True}, "house numbers, at least"),
+                ([self.address(part="")], {}, "has no voivodeship, gmina or town"),
+                ([(*self.address()[:6], 48.2, 16.4)], {}, "not in Poland")):
+            with self.assertRaisesRegex(ValueError, error):
+                self.build(rows, **options)
+        self.assertFalse(os.path.exists(self.output))
+
+
 class FormatTest(Folder):
     # Any header and places will do here.
     HEADER = {"region": "sk", **slovakia.HEADER, "sources": []}
@@ -429,7 +492,7 @@ class FormatTest(Folder):
 
     def test_the_packs_for_the_app_are_up_to_date(self):
         write_small(self.dir)
-        for name in ("cz-small.tps", "sk-small.tps", "at-small.tps"):
+        for name in ("cz-small.tps", "sk-small.tps", "at-small.tps", "pl-small.tps"):
             self.assertEqual(search_pack.read(os.path.join(DATA, name)), search_pack.read(self.path(name)),
                              "run python test_build_search.py --write")
 
@@ -465,7 +528,7 @@ def write_small(folder):
     with tempfile.TemporaryDirectory() as sources:
         write_sources(sources)
         build_search.build("cz", sources, os.path.join(folder, "cz-small.tps"), check_size=False)
-    for region, rows in (("sk", slovak_rows()), ("at", austrian_rows())):
+    for region, rows in (("sk", slovak_rows()), ("at", austrian_rows()), ("pl", polish_rows())):
         with tempfile.TemporaryDirectory() as sources:
             write_overture(sources, rows)
             build_search.build(region, sources, os.path.join(folder, region + "-small.tps"), check_size=False)

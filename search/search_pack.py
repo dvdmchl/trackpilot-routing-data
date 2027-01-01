@@ -25,7 +25,7 @@ SECOND, SUFFIX, REGISTRATION, NO_POSITION, RAW = 1, 2, 4, 8, 16
 FLAG_BITS = 5
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)  # a country has millions of them
 class HouseNumber:
     """`main`, `main/second` or either with a letter; `raw` is the label of a number of any other form."""
     main: int = 0

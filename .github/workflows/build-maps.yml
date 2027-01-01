@@ -52,7 +52,7 @@ jobs:
       - id: select
         env:
           WANTED: ${{ inputs.region || 'all' }}
-        run: python3 release/release.py regions "$WANTED" | tee -a "$GITHUB_OUTPUT"
+        run: python3 release/release.py regions maps "$WANTED" | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: regions

@@ -6,6 +6,7 @@ keeps a release for about two months, so the newest one is looked up. Needs duck
 import json
 import os
 import re
+import sys
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 
@@ -70,6 +71,11 @@ def source_date(path):
         db.close()
 
 
+def _text(name):
+    """The name without double spaces. The addresses of a place share one string, or those of Poland would not fit in memory."""
+    return sys.intern(" ".join((name or "").split()))
+
+
 def read(path):
     """(region, municipality, part, street, number, postcode, lat, lon) of every address; without a part or street it is ""."""
     db = _connect()
@@ -77,7 +83,7 @@ def read(path):
         rows = db.execute("SELECT address_levels, street, number, postcode, lat, lon FROM read_parquet(?)", [path])
         while chunk := rows.fetchmany(100_000):
             for levels, street, number, postcode, lat, lon in chunk:
-                names = [" ".join((level["value"] or "").split()) for level in levels] + [""] * 3
-                yield (*names[:3], " ".join((street or "").split()), (number or "").strip(), postcode, lat, lon)
+                names = [_text(level["value"]) for level in levels] + [""] * 3
+                yield (*names[:3], _text(street), (number or "").strip(), postcode and sys.intern(postcode), lat, lon)
     finally:
         db.close()

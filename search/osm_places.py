@@ -11,6 +11,7 @@ import collections
 import json
 import os
 import sys
+import tempfile
 
 import border
 import osm_names
@@ -64,6 +65,8 @@ _USEFUL_WITHOUT_NAME = {
            "hospital": "Nemocnica", "atm": "Bankomat"},
     "de": {"fuel": "Tankstelle", "charging_station": "Ladestation", "pharmacy": "Apotheke", "post_office": "Post",
            "hospital": "Krankenhaus", "atm": "Bankomat"},
+    "pl": {"fuel": "Stacja paliw", "charging_station": "Stacja ładowania", "pharmacy": "Apteka", "post_office": "Poczta",
+           "hospital": "Szpital", "atm": "Bankomat"},
 }
 # One place mapped twice, as a point and as its building, or a charging station for each car: about 100 m.
 _SAME_PLACE = 100
@@ -156,6 +159,22 @@ def read(extract, only=KEYS):
             yield dict(item.tags), (round(at[0] * 1e5), round(at[1] * 1e5)), ends
 
 
+def select(extract, output, language):
+    """
+    Writes an extract with only what `border.read` and `read` need: the places, the named objects of osm_names.py, the
+    borders and the nodes and ways of them all. To know where the lines are, osmium holds the position of every node of a file in
+    memory; for all those of Poland that was more than 10 GB.
+    """
+    import osmium
+
+    wanted = osmium.filter.KeyFilter(*KEYS, *osm_names.KEYS, "ISO3166-1")
+    with osmium.BackReferenceWriter(output, extract, overwrite=True) as writer:
+        for item in osmium.FileProcessor(extract).with_filter(wanted):
+            tags = item.tags
+            if "name" in tags or "name:" + language in tags or "ISO3166-1" in tags or any(key in tags for key in KEYS):
+                writer.add(item)
+
+
 def places(items, language, groups=GROUPS):
     """(places, report) of the items that `read` gives; the kinds of `groups` only."""
     found = [place for tags, position, _ in items if (place := named(tags, language, position)) and place.kind in groups]
@@ -169,22 +188,24 @@ def places(items, language, groups=GROUPS):
 
 
 REGIONS = {"cz": {"country": "CZ", "language": "cs"}, "sk": {"country": "SK", "language": "sk"},
-           "at": {"country": "AT", "language": "de"}}
+           "at": {"country": "AT", "language": "de"}, "pl": {"country": "PL", "language": "pl"}}
 # The regions whose local names come from here; Czechia has them from the Geonames.
-WITH_LOCAL_NAMES = {"sk", "at"}
+WITH_LOCAL_NAMES = {"sk", "at", "pl"}
 HEADER = {
     "licence": "ODbL 1.0", "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
     "attribution": "© OpenStreetMap contributors", "attribution_url": "https://www.openstreetmap.org/copyright",
     "changes": "Selected and simplified by TrackPilot.",
 }
-# What a complete extract has at least; those of December 2026 have 109 941, 64 370 and 164 420 everyday places, and those of
-# Slovakia and Austria 129 978 and 105 911 local names.
+# What a complete extract has at least; those of December 2026 have 109 941, 64 370, 164 420 and 356 548 everyday places,
+# and those of Slovakia, Austria and Poland 129 978, 105 911 and 132 179 local names.
 EXPECTED = {
     "cz": {"fuel": 5_000, "stay": 7_000, "food": 20_000, "health": 4_500, "shop": 26_000, "service": 7_500, "office": 16_000},
     "sk": {"fuel": 1_700, "stay": 3_800, "food": 10_500, "health": 3_300, "shop": 17_000, "service": 6_300, "office": 9_500,
            "local names": 110_000},
     "at": {"fuel": 7_300, "stay": 18_000, "food": 27_000, "health": 12_500, "shop": 36_500, "service": 18_000, "office": 20_000,
            "local names": 90_000},
+    "pl": {"fuel": 9_800, "stay": 16_000, "food": 39_000, "health": 27_500, "shop": 120_000, "service": 42_500, "office": 58_500,
+           "local names": 115_000},
 }
 
 
@@ -205,16 +226,19 @@ def data_date(extract):
 def build(region, extract, output, groups=GROUPS, check_size=True):
     """Writes the pack and returns the report; writes nothing when the extract has too little."""
     about = REGIONS[region]
-    inside = border.read(extract, about["country"])
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(output))) as folder:
+        small = os.path.join(folder, "selected.osm.pbf")
+        select(extract, small, about["language"])
+        inside = border.read(small, about["country"])
 
-    def items(keys):
-        return (item for item in read(extract, keys) if item[1] in inside)
+        def items(keys):
+            return (item for item in read(small, keys) if item[1] in inside)
 
-    found, report = places(items(KEYS), about["language"], groups)
-    if region in WITH_LOCAL_NAMES:
-        names, more = osm_names.places(items(osm_names.KEYS), about["language"])
-        found += names
-        report.update(more)
+        found, report = places(items(KEYS), about["language"], groups)
+        if region in WITH_LOCAL_NAMES:
+            names, more = osm_names.places(items(osm_names.KEYS), about["language"])
+            found += names
+            report.update(more)
     few = {kind: report[kind] for kind, least in EXPECTED[region].items()
            if check_size and kind in {*groups, "local names"} and report[kind] < least}
     if few or not found:

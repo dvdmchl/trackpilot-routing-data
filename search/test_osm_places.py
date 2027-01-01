@@ -95,8 +95,8 @@ class BorderTest(unittest.TestCase):
             self.assertNotIn(outside, country)
 
     def test_an_extract_without_the_country(self):
-        with self.assertRaisesRegex(ValueError, "border of PL"):
-            border.read(EXTRACT, "PL")
+        with self.assertRaisesRegex(ValueError, "border of DE"):
+            border.read(EXTRACT, "DE")
 
 
 class BuildTest(unittest.TestCase):
@@ -142,6 +142,22 @@ class BuildTest(unittest.TestCase):
                          [(p.kind, p.name) for p in places])
         self.assertEqual(("at", "AT", "de", "ODbL 1.0"),
                          tuple(header[key] for key in ("region", "country", "language", "licence")))
+
+    def test_poland_has_polish_names_and_its_local_ones(self):
+        _, header, places = self.build("pl")
+        self.assertEqual([("fuel", "Stacja paliw"), ("shop", "Żabka"), ("hill", "Łysa Góra")], [(p.kind, p.name) for p in places])
+        self.assertEqual(("pl", "PL", "pl", "ODbL 1.0"),
+                         tuple(header[key] for key in ("region", "country", "language", "licence")))
+
+    def test_the_small_extract_has_only_what_the_build_needs(self):
+        small = self.output + ".osm.pbf"
+        osm_places.select(EXTRACT, small, "sk")
+        keys = (*osm_places.KEYS, *osm_names.KEYS)
+        for country in ("CZ", "SK", "AT", "PL"):
+            self.assertEqual(vars(border.read(EXTRACT, country)), vars(border.read(small, country)))
+        everything, selected = list(osm_places.read(EXTRACT, keys)), list(osm_places.read(small, keys))
+        self.assertEqual([item for item in everything if "name" in item[0] or osm_places.classify(item[0])], selected)
+        self.assertLess(len(selected), len(everything))
 
     def test_only_the_wanted_groups(self):
         _, _, places = self.build(groups=("shop", "stay"))
