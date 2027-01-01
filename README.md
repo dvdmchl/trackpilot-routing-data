@@ -59,7 +59,7 @@ cross a border. A single country cannot be built, and when one fails nothing is 
 (Actions > Build routing tiles > Run workflow, or `gh workflow run build-tiles.yml`):
 
 1. downloads the extract and the outline of every region (`release/fetch-extract.sh`) and joins the extracts with osmium. All come from
-   Geofabrik or, when it refuses the runner, all from openstreetmap.fr, and at most 6 hours apart, otherwise the build stops: at the
+   Geofabrik or, when it refuses the runner or sends less than 1 MB/s, all from openstreetmap.fr, and at most 6 hours apart, otherwise the build stops: at the
    border a deleted road could stay;
 2. removes the mountain bike difficulty (`mtb:scale`, `mtb:scale:uphill`) from roads mapped as paved
    ([`tiles/paved_roads.py`](tiles/paved_roads.py), trackpilot-android #265; its tests run first): Valhalla would take

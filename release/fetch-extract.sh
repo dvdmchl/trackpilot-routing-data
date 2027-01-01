@@ -4,9 +4,10 @@
 #   fetch-extract.sh <path at Geofabrik>[=<path at openstreetmap.fr>] <output.osm.pbf>
 #   fetch-extract.sh <path at Geofabrik>[=<path at openstreetmap.fr>] <output.poly>      # its outline instead
 #
-# Geofabrik refuses connections from the runners at times (December 2026): the same extract from openstreetmap.fr is taken
-# then, where it has one. Prints the URL that was used. With SOURCE=geofabrik or SOURCE=mirror only that one is asked: extracts
-# that are joined have to come from one place (#287).
+# Geofabrik refuses connections from the runners at times (December 2026), or sends so slowly that a build would run out of
+# time (160 kB/s on 2027-01-01): after three attempts the same extract from openstreetmap.fr is taken, where it has one.
+# Prints the URL that was used. With SOURCE=geofabrik or SOURCE=mirror only that one is asked: extracts that are joined
+# have to come from one place (#287).
 set -euo pipefail
 
 extract=$1 output=$2
@@ -17,13 +18,16 @@ else
   geofabrik="https://download.geofabrik.de/europe/${extract%%=*}-latest.osm.pbf"
   mirror="https://download.openstreetmap.fr/extracts/europe/${extract#*=}-latest.osm.pbf"
 fi
-fetch() { curl --fail --location --silent --show-error --retry 5 --retry-delay 60 --retry-all-errors -o "$output" "$1"; }
+fetch() { curl --fail --location --silent --show-error --retry-delay 60 --retry-all-errors "${@:2}" -o "$output" "$1"; }
+# Where there is a mirror, an attempt ends when less than 1 MB/s came for a minute.
+patience=(--retry 5)
+if [[ "$extract" == *=* ]]; then patience=(--retry 2 --speed-limit 1000000 --speed-time 60); fi
 
-if [[ "${SOURCE:-}" != mirror ]] && fetch "$geofabrik"; then
+if [[ "${SOURCE:-}" != mirror ]] && fetch "$geofabrik" "${patience[@]}"; then
   echo "$geofabrik"
 elif [[ "${SOURCE:-}" != geofabrik && "$extract" == *=* ]]; then
   echo "::warning::$geofabrik not available, taking $mirror" >&2
-  fetch "$mirror"
+  fetch "$mirror" --retry 5
   echo "$mirror"
 else
   echo "The extract $extract is not available from ${SOURCE:-Geofabrik}" >&2
