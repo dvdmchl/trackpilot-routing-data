@@ -1,7 +1,9 @@
+import contextlib
 import io
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import split_packs as packs
@@ -51,6 +53,16 @@ class SplitTest(unittest.TestCase):
         del west["index.bin"], east["index.bin"]
         self.assertEqual(self.tiles, west | east)
         self.assertEqual({name: west[name] for name in shared}, {name: east[name] for name in shared})
+
+    def test_several_outlines_make_one_pack_with_each_tile_once(self):
+        for name, outline in {"west": WEST, "east": EAST}.items():
+            (self.folder / f"{name}.poly").write_text(outline, encoding="utf-8")
+        target = self.folder / "pack.tar"
+        arguments = [self.folder / "joint.tar", self.folder / "west.poly", self.folder / "east.poly", target]
+        with mock.patch("sys.argv", ["split_packs.py", *map(str, arguments)]), contextlib.redirect_stdout(io.StringIO()):
+            packs.main()
+        with tarfile.open(target) as tar:
+            self.assertEqual(sorted(["index.bin", *self.tiles]), sorted(tar.getnames()))
 
     def test_the_index_points_at_the_tiles(self):
         raw, pack = self.pack(WEST)

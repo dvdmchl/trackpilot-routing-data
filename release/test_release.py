@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -266,42 +267,88 @@ class RegionsTest(unittest.TestCase):
 
     def test_one_country_or_all(self):
         self.assertEqual(["sk"], [region["id"] for region in release.selected(self.regions, "maps", "sk")])
-        self.assertEqual(self.regions, release.selected(self.regions, "search", "all"))
+        self.assertEqual(["cz", "sk", "at", "pl"],
+                         [region["id"] for region in release.selected(self.regions, "search", "all")])
         with self.assertRaises(release.ReleaseError):
             release.selected(self.regions, "search", "xx")
         with self.assertRaisesRegex(release.ReleaseError, "no build"):
             release.selected(self.regions, "map", "sk")
 
+    def with_search_only(self):
+        """The regions and one more that has search data only, as a country that is being added."""
+        return [*self.regions, {"id": "xx", "name": "New", "extract": "new=new", "only": ["search"]}]
+
     def test_a_country_with_search_data_only_is_in_no_other_build(self):
-        self.assertEqual(["pl"], [region["id"] for region in release.selected(self.regions, "search", "pl")])
+        regions = self.with_search_only()
+        self.assertEqual(["xx"], [region["id"] for region in release.selected(regions, "search", "xx")])
         for build in ("tiles", "pois", "maps"):
-            self.assertEqual(["cz", "sk", "at"], [region["id"] for region in release.selected(self.regions, build, "all")])
-            with self.assertRaisesRegex(release.ReleaseError, "no region 'pl'"):
-                release.selected(self.regions, build, "pl")
-        with contextlib.redirect_stdout(io.StringIO()) as printed:
-            release.main(["extracts", "tiles"])
-        self.assertEqual(["cz", "sk", "at"], [line.split()[0] for line in printed.getvalue().splitlines()])
+            self.assertEqual(release.of_build(self.regions, build), release.selected(regions, build, "all"))
+            with self.assertRaisesRegex(release.ReleaseError, "no region 'xx'"):
+                release.selected(regions, build, "xx")
+        self.assertNotIn("new=new", self.printed(regions, "extracts", "tiles"))
+
+    def printed(self, regions, *arguments):
+        with mock.patch.object(release, "all_regions", return_value=regions), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            release.main(list(arguments))
+        return printed.getvalue().splitlines()
+
+    def test_a_country_in_parts_has_its_extract_once_and_an_outline_for_each_part(self):
+        regions = [{"id": "cz", "name": "Czechia", "extract": "cz=cz"},
+                   {"id": "pl", "name": "Poland", "extract": "pl=pl", "only": ["pois", "search"]},
+                   {"id": "pl-a", "name": "A", "extract": "pl=pl", "only": ["tiles", "maps"], "outline": "pl/a=pl/a pl/b=pl/b"},
+                   {"id": "pl-c", "name": "C", "extract": "pl=pl", "only": ["tiles", "maps"], "outline": "pl/c=pl/c"}]
+        self.assertEqual(["cz=cz", "pl=pl"], self.printed(regions, "extracts", "tiles"))
+        self.assertEqual(["cz cz=cz", "pl-a pl/a=pl/a pl/b=pl/b", "pl-c pl/c=pl/c"],
+                         self.printed(regions, "outlines", "tiles"))
+        self.assertEqual(["cz", "pl"], [region["id"] for region in release.of_build(regions, "pois")])
+
+    def test_the_parts_of_poland_have_every_voivodeship_once(self):
+        parts = [region for region in self.regions if region["id"].startswith("pl-")]
+        outlines = [outline for part in parts for outline in part["outline"].split()]
+        self.assertEqual((16, 16), (len(outlines), len(set(outlines))))
 
     def test_the_joint_graph_is_published_without_it(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(release, "publish_joint") as publish:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(release, "publish_joint") as publish, \
+                mock.patch.object(release, "all_regions", return_value=self.with_search_only()):
             notes = os.path.join(folder, "notes.md")
             with open(notes, "w", encoding="utf-8") as file:
                 file.write("x")
             release.main(["joint", "manifest.json", folder, notes], {
                 "ASSET": "a", "GITHUB_REPOSITORY": "o/r", "KEEP_RELEASES": "2", "GITHUB_RUN_NUMBER": "1"})
-        self.assertEqual(["cz", "sk", "at"], [region["id"] for region in publish.call_args.args[4]])
+        self.assertEqual(release.of_build(self.regions, "tiles"), publish.call_args.args[4])
 
     def test_every_region_has_what_the_builds_need(self):
         folder = os.path.dirname(release.REGIONS)
         self.assertEqual(len(self.regions), len({region["id"] for region in self.regions}))
         for region in self.regions:
             self.assertRegex(region["id"], r"^[a-z0-9][a-z0-9-]{0,31}$")
-            if "only" in region:
-                self.assertIn(region["only"], release.BUILDS)
-                self.assertEqual({"id", "name", "extract", "only"}, region.keys())
-            else:
+            builds = region.get("only", release.BUILDS)
+            self.assertIsInstance(builds, (list, tuple))
+            self.assertLessEqual(set(builds), set(release.BUILDS))
+            self.assertLessEqual({"id", "name", "extract"}, region.keys())
+            self.assertLessEqual(region.keys(), {"id", "name", "extract", "only", "neighbours", "outline", "sea"})
+            if "maps" in builds:
                 self.assertTrue(os.path.exists(os.path.join(folder, "map", "regions", region["id"] + ".poly")), region["id"])
-                self.assertEqual({"id", "name", "extract", "neighbours"}, region.keys())
+                self.assertTrue(region["neighbours"])
+                self.assertIs(region.get("sea", True), True)
+
+    def test_the_extracts_are_downloaded_from_where_they_are(self):
+        script = os.path.join(os.path.dirname(release.REGIONS), "release", "fetch-extract.sh")
+        with open(script, encoding="utf-8") as file:
+            # Only the part that makes the addresses, without the download.
+            addresses = file.read().split("fetch() {")[0]
+        for extract, output, expected in (
+            ("poland=poland", "x.osm.pbf", "https://download.geofabrik.de/europe/poland-latest.osm.pbf "
+             "https://download.openstreetmap.fr/extracts/europe/poland-latest.osm.pbf"),
+            ("/russia/kaliningrad=/russia/a/b", "x.osm.pbf", "https://download.geofabrik.de/russia/kaliningrad-latest.osm.pbf "
+             "https://download.openstreetmap.fr/extracts/russia/a/b-latest.osm.pbf"),
+            ("austria=austria", "x.poly", "https://download.geofabrik.de/europe/austria.poly "
+             "https://download.openstreetmap.fr/polygons/europe/austria.poly"),
+        ):
+            text = f"set -- '{extract}' '{output}'\n{addresses}echo \"$geofabrik $mirror\"\n"
+            done = subprocess.run(["bash"], input=text.encode(), capture_output=True)
+            self.assertEqual(expected, done.stdout.decode().strip(), done.stderr)
 
     def test_the_workflows_offer_every_region(self):
         workflows = os.path.join(os.path.dirname(release.REGIONS), ".github", "workflows")
@@ -310,6 +357,7 @@ class RegionsTest(unittest.TestCase):
             text = file.read()
             self.assertNotIn("inputs:", text)
             self.assertIn("release.py extracts tiles >", text)
+            self.assertIn("release.py outlines tiles >", text)
             self.assertNotIn("regions.json", text)
         for build in ("pois", "maps", "search"):
             with open(os.path.join(workflows, f"build-{build}.yml"), encoding="utf-8") as file:

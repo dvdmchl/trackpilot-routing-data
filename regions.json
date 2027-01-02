@@ -21,6 +21,23 @@
     "id": "pl",
     "name": "Poland",
     "extract": "poland=poland",
-    "only": "search"
+    "only": ["pois", "search"]
+  },
+  {
+    "id": "pl-north",
+    "name": "Northern Poland",
+    "extract": "poland=poland",
+    "only": ["tiles", "maps"],
+    "outline": "poland/zachodniopomorskie=poland/zachodniopomorskie poland/pomorskie=poland/pomorskie poland/warminsko-mazurskie=poland/warminsko_mazurskie poland/podlaskie=poland/podlaskie poland/lubuskie=poland/lubuskie poland/wielkopolskie=poland/wielkopolskie poland/kujawsko-pomorskie=poland/kujawsko_pomorskie poland/lodzkie=poland/lodzkie poland/mazowieckie=poland/mazowieckie",
+    "neighbours": "germany/brandenburg germany/mecklenburg-vorpommern germany/sachsen belarus lithuania /russia/kaliningrad=/russia/northwestern_federal_district/kaliningrad_oblast",
+    "sea": true
+  },
+  {
+    "id": "pl-south",
+    "name": "Southern Poland",
+    "extract": "poland=poland",
+    "only": ["tiles", "maps"],
+    "outline": "poland/dolnoslaskie=poland/dolnoslaskie poland/opolskie=poland/opolskie poland/slaskie=poland/slaskie poland/malopolskie=poland/malopolskie poland/podkarpackie=poland/podkarpackie poland/swietokrzyskie=poland/swietokrzyskie poland/lubelskie=poland/lubelskie",
+    "neighbours": "germany/brandenburg germany/sachsen czech-republic=czech_republic slovakia=slovakia ukraine belarus"
   }
 ]

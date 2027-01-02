@@ -61,20 +61,26 @@ jobs:
       - name: Download the OpenStreetMap extracts and their outlines
         run: |
           mkdir -p work/pbf work/outlines work/valhalla
-          python release/release.py extracts tiles > work/regions.txt
+          python release/release.py extracts tiles > work/extracts.txt
+          python release/release.py outlines tiles > work/regions.txt
           # All extracts from Geofabrik, or all from openstreetmap.fr: those of one place are from about the same moment.
           fetch_all() {
             : > work/sources.txt
-            while read -r id extract; do
+            while read -r extract; do
               # The release notes name the extracts that were used.
-              SOURCE=$1 bash release/fetch-extract.sh "$extract" "work/pbf/$id.osm.pbf" >> work/sources.txt || return 1
-            done < work/regions.txt
+              file="work/pbf/$(basename "${extract%%=*}").osm.pbf"
+              SOURCE=$1 bash release/fetch-extract.sh "$extract" "$file" >> work/sources.txt || return 1
+            done < work/extracts.txt
           }
-          fetch_all geofabrik || fetch_all mirror
-          while read -r id extract; do
-            bash release/fetch-extract.sh "$extract" "work/outlines/$id.poly"
+          if fetch_all geofabrik; then source=; else fetch_all mirror; source=mirror; fi
+          # Where Geofabrik refused the runner, no outline waits two minutes for it again.
+          while read -r id outlines; do
+            mkdir "work/outlines/$id"
+            for outline in $outlines; do
+              SOURCE=$source bash release/fetch-extract.sh "$outline" "work/outlines/$id/$(basename "${outline%%=*}").poly"
+            done
           done < work/regions.txt
-          ls -l work/pbf work/outlines
+          ls -lR work/pbf work/outlines
 
       - name: Join the extracts
         run: |
@@ -84,7 +90,7 @@ jobs:
             stamp="$(osmium fileinfo --get header.option.osmosis_replication_timestamp "$pbf")"
             if [ -n "$stamp" ]; then date -u -d "$stamp" +%s; fi
           done | sort -n | tee work/timestamps.txt
-          if [ "$(wc -l < work/timestamps.txt)" != "$(wc -l < work/regions.txt)" ] ||
+          if [ "$(wc -l < work/timestamps.txt)" != "$(wc -l < work/extracts.txt)" ] ||
             [ $(($(tail -1 work/timestamps.txt) - $(head -1 work/timestamps.txt))) -gt 21600 ]; then
             echo "::error::The extracts are not of the same moment. Run the workflow again when all are updated"
             exit 1
@@ -120,9 +126,9 @@ jobs:
 
       - name: Cut the packs of the regions
         run: |
-          while read -r id extract; do
+          while read -r id _; do
             mkdir -p "work/packs/$id"
-            python tiles/split_packs.py work/valhalla/valhalla_tiles.tar "work/outlines/$id.poly" "work/packs/$id/$ASSET"
+            python tiles/split_packs.py work/valhalla/valhalla_tiles.tar "work/outlines/$id"/*.poly "work/packs/$id/$ASSET"
           done < work/regions.txt
 
       - name: Publish all regions

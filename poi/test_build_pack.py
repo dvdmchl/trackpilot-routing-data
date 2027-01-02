@@ -66,6 +66,11 @@ class BuildPackTest(unittest.TestCase):
             "source": "https://github.com/dvdmchl/trackpilot-routing-data", "count": 8,
         }, header)
 
+    def test_the_selected_objects_give_the_same_pois(self):
+        small = os.path.join(self.dir.name, "selected.osm.pbf")
+        build_pack.select(FIXTURE, small)
+        self.assertEqual(build_pack.read_pois(FIXTURE), build_pack.read_pois(small))
+
     def test_pois_of_every_kind_of_object_in_reference_order(self):
         self.assertEqual(8, self.build())
         pois = self.lines()[1:]

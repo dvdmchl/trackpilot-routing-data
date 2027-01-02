@@ -9,7 +9,9 @@ no server.
 
 ## What is published
 
-The regions are Czechia (`cz`), Slovakia (`sk`), Austria (`at`) and, with search packs only, Poland (`pl`), the entries of [`regions.json`](regions.json).
+The regions are Czechia (`cz`), Slovakia (`sk`), Austria (`at`) and Poland (`pl`), the entries of [`regions.json`](regions.json).
+The roads and the map of Poland are in two parts, Southern Poland (`pl-south`) and Northern Poland (`pl-north`), as one file would be over the 2 GiB of a
+release asset; its places and search data are one for the whole country (owner decision of 2027-01-01).
 
 - **Dated releases** `<region>-<version>` (for example `cz-2026-11-30`) with one asset, `valhalla_tiles.tar`: the
   region's pack of tiles, a tile extract like that of `valhalla_build_extract`. A release is never changed after it is published; a new build is a
@@ -35,15 +37,20 @@ The builds of the tiles, the POI packs and the maps share two things:
 
 - [`regions.json`](regions.json) has for each region its id, its name, the path of its extract at
   [Geofabrik](https://download.geofabrik.de/) and, after `=`, at [openstreetmap.fr](https://download.openstreetmap.fr/extracts/),
-  which is taken when Geofabrik cannot be reached, and the extracts of the neighbours within 30 km for the map. A new region
+  which is taken when Geofabrik cannot be reached, and the extracts of the neighbours within 30 km for the map. The paths are below `europe/`;
+  one that begins with a slash is not (`/russia/kaliningrad`). A region with a coast has `"sea": true` (Northern Poland): its map takes the sea from the
+  [water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html) of OpenStreetMap, 940 MB more to download. A new region
   also needs its area `map/regions/<id>.poly` (see [Vector maps](#vector-maps)) and its id in the `options` of the workflows of the POI packs, the maps and the search packs.
-  A region with `"only": "search"` (Poland, trackpilot-android #258) has search packs and nothing else: the builds of the tiles, the POI packs
-  and the maps, scheduled or by hand, leave it out. It needs no neighbours and no `.poly`. To add the rest later, remove `only`.
+  A region with `"only"` is in the builds that it names and in no other, scheduled or by hand: a new country with `["search"]` has search packs and
+  nothing else, as Poland had at first (trackpilot-android #258), and needs no neighbours and no `.poly`.
+  A country in parts has an entry for the whole, with the builds that are not split (`pl`: `["pois", "search"]`), and one for each part (`pl-south`:
+  `["tiles", "maps"]`) with the extract of the whole country, which the joint graph takes once, and in `outline` the paths of the provinces of the part,
+  whose outlines make its routing pack. Every province belongs to one part.
 - [`release/release.py`](release/release.py) does what must not go wrong for the other regions. It stops the build before
   anything is published when the file is empty or over the limit of a release asset (2 GiB): such a country has to be split
   into parts. It puts the region into the manifest and keeps the others; when the published manifest cannot be read, or
   is missing though other regions have releases, the build fails instead of starting a new one. A failed upload is tried again
-  three times; the text of the manifest is in the log, to be uploaded by hand if all fail. It deletes only old releases of the same region and kind. It also tells each workflow its regions: `release.py regions <tiles|pois|maps|search> <all|id>`, and for the joint graph `release.py extracts tiles`. Its tests run first
+  three times; the text of the manifest is in the log, to be uploaded by hand if all fail. It deletes only old releases of the same region and kind. It also tells each workflow its regions: `release.py regions <tiles|pois|maps|search> <all|id>`, and for the joint graph `release.py extracts tiles` and `release.py outlines tiles`. Its tests run first
   (`cd release && python -m unittest`).
 
 The schedule builds the POI packs and the maps of every region that has them, one after the other; a region that fails does not stop the next. By hand
@@ -71,8 +78,8 @@ cross a border. A single country cannot be built, and when one fails nothing is 
 5. checks all packs, publishes a dated release for each with the same version, and then replaces `manifest.json` once;
 6. deletes the oldest dated releases of each region beyond two.
 
-The memory of the build grows with every country: 3.7 GB for Czechia and Slovakia, 4.2 GB with Austria too, by a rough extrapolation 10 GB
-with Poland and 21 GB with Germany, while a standard runner has 16 GB (ADR-0022).
+The memory of the build grows with every country: 3.7 GB for Czechia and Slovakia, 4.2 GB with Austria too and 6.1 GB with
+Poland (the whole runner, in a trial build); a rough extrapolation gives 21 GB with Germany, while a standard runner has 16 GB (ADR-0022).
 
 The tiles have no elevation yet (ADR-0011).
 
@@ -95,7 +102,8 @@ and by hand (`gh workflow run build-pois.yml -f region=<id>`):
 
 1. runs the tests of the build (`python -m unittest` in `poi/`, on the small extract `poi/testdata/fixture.osm`);
 2. downloads the region's extract from Geofabrik (or openstreetmap.fr);
-3. `poi/build_pack.py` reads the objects of the taxonomy with [pyosmium](https://osmcode.org/pyosmium/) and asks
+3. `poi/build_pack.py` writes a small extract with only the objects of the taxonomy, because osmium would hold the position of every node in
+   memory, more than 10 GB for Poland, reads them with [pyosmium](https://osmcode.org/pyosmium/) and asks
    Wikidata's entity API for the labels, short descriptions and Wikipedia article titles (Czech and English) of their
    items and for the facts that the app's audio guide tells (year, architect, style, height …), then for the labels of the
    items those facts link: 50 items per request, one request a second, User-Agent `TrackPilotPoiBuild/1.0` with this repository's URL,
@@ -151,7 +159,7 @@ curl -LO https://github.com/onthegomap/planetiler/releases/download/v0.11.2/plan
 cd map && java -ea -cp ../planetiler.jar MapBuildTest.java && cd ..
 bash map/cut-area.sh map/regions/cz.poly area.osm.pbf czech-republic-latest.osm.pbf bayern-latest.osm.pbf ...
 java -Xmx6g -cp planetiler.jar map/MapBuild.java --download --osm_path=area.osm.pbf --polygon=map/regions/cz.poly \
-    --output=cz.pmtiles    # --waymarked=false leaves the routes out, --closed=false the bans, --sea=true adds the sea
+    --output=cz.pmtiles    # --waymarked=false leaves the routes out, --closed=false the bans, --sea=true adds the sea (Poland)
 ```
 
 ## Search packs

@@ -16,7 +16,7 @@ on:
       region:
         description: Which country to build and publish; the others stay as they are
         type: choice
-        options: [all, cz, sk, at]
+        options: [all, cz, sk, at, pl]
         default: all
 
 permissions:

@@ -8,6 +8,12 @@ The area changes only with a state border, so the result is kept in regions/ and
     osmium export --geometry-types=polygon border.osm.pbf -o border.geojson
     python3 margin.py border.geojson --admin-level 2 --name cz > regions/cz.poly
 
+The part of a country has the borders of its provinces, one part the country without the others, so that the sea off its
+coast is in it, which no province has:
+
+    python3 margin.py south.geojson --admin-level 4 --name pl-south > regions/pl-south.poly
+    python3 margin.py border.geojson --admin-level 2 --without south.geojson --name pl-north > regions/pl-north.poly
+
 Needs shapely.
 """
 
@@ -44,21 +50,31 @@ def poly_text(name, area):
     return "\n".join(lines + ["END", ""])
 
 
+def borders(path, admin_level):
+    """The area of the administrative borders of that level in the GeoJSON file."""
+    with open(path, encoding="utf-8") as file:
+        features = json.load(file)["features"]
+    found = [shape(f["geometry"]) for f in features
+             if f["properties"].get("admin_level") == admin_level
+             and f["properties"].get("boundary") == "administrative"]
+    if not found:
+        sys.exit(f"No border of level {admin_level} in {path}")
+    return unary_union(found)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("border", help="GeoJSON with the border as polygons (osmium export)")
     parser.add_argument("--admin-level", required=True, help="admin_level of the border's relation")
     parser.add_argument("--name", required=True, help="the region id")
+    parser.add_argument("--without", help="GeoJSON with the provinces of the other parts of the country")
     parser.add_argument("--margin-km", type=float, default=30)
     arguments = parser.parse_args()
-    with open(arguments.border, encoding="utf-8") as file:
-        features = json.load(file)["features"]
-    borders = [shape(f["geometry"]) for f in features
-               if f["properties"].get("admin_level") == arguments.admin_level
-               and f["properties"].get("boundary") == "administrative"]
-    if not borders:
-        sys.exit("No border with that admin_level")
-    sys.stdout.write(poly_text(arguments.name, area_with_margin(unary_union(borders), arguments.margin_km)))
+    area = borders(arguments.border, arguments.admin_level)
+    if arguments.without:
+        # A little more than the provinces, or slivers along their border would stay.
+        area = area.difference(borders(arguments.without, "4").buffer(1e-6))
+    sys.stdout.write(poly_text(arguments.name, area_with_margin(area, arguments.margin_km)))
 
 
 if __name__ == "__main__":

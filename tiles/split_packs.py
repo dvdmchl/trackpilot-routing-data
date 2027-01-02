@@ -4,7 +4,9 @@ A pack is a tile extract of its own with every tile that the outline of the regi
 packs of both countries, byte for byte the same, so packs of one joint graph can be used together. Never mix packs of
 different builds: a road that leaves a tile names its continuation by a number that is another road in another build.
 
-    python split_packs.py joint.tar region.poly pack.tar
+    python split_packs.py joint.tar region.poly... pack.tar
+
+With several outlines, those of the provinces of a part of a country, the pack has the tiles of all.
 """
 
 import argparse
@@ -119,15 +121,17 @@ def split(joint, rings, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("joint")
-    parser.add_argument("outline")
+    parser.add_argument("outlines", nargs="+")
     parser.add_argument("target")
     arguments = parser.parse_args()
-    with open(arguments.outline, encoding="utf-8") as file:
-        rings = read_outline(file.read())
+    rings = []
+    for outline in arguments.outlines:
+        with open(outline, encoding="utf-8") as file:
+            rings += read_outline(file.read())
     try:
         count = split(arguments.joint, rings, arguments.target)
     except ValueError as error:
-        sys.exit(f"::error::{arguments.outline}: {error}")
+        sys.exit(f"::error::{arguments.target}: {error}")
     print(f"{arguments.target}: {count} tiles, {os.path.getsize(arguments.target)} bytes")
 
 

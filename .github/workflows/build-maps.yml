@@ -17,7 +17,7 @@ on:
       region:
         description: Which country to build and publish; the others stay as they are
         type: choice
-        options: [all, cz, sk, at]
+        options: [all, cz, sk, at, pl-north, pl-south]
         default: all
 
 permissions:
@@ -70,6 +70,8 @@ jobs:
       REGION_NAME: ${{ matrix.region.name }}
       # The region's own extract first, then those of all neighbours within 30 km of its border.
       EXTRACTS: ${{ matrix.region.extract }} ${{ matrix.region.neighbours }}
+      # Only for a region with a coast: the sea is 900 MB more to download.
+      SEA: ${{ matrix.region.sea || false }}
       ASSET: map.pmtiles
     steps:
       - uses: actions/checkout@v7
@@ -111,7 +113,7 @@ jobs:
       - name: Build the map
         run: |
           java -Xmx8g -cp planetiler.jar map/MapBuild.java --download --osm_path=work/area.osm.pbf \
-            --polygon="map/regions/$REGION.poly" --output=work/map.pmtiles
+            --polygon="map/regions/$REGION.poly" --sea="$SEA" --output=work/map.pmtiles
           df -h .
 
       - name: Check that the map fits in a release

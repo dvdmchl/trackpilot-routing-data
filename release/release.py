@@ -3,7 +3,8 @@
 the other regions. The tiles of all regions are packs of one joint graph and are published together (#287, ADR-0022).
 
     python release/release.py regions <build> all|<id>   the matrix of a build (tiles, pois, maps or search), from regions.json
-    python release/release.py extracts <build>           the id and the extract of each of its regions, one a line
+    python release/release.py extracts <build>           the extracts of its regions, each once, one a line
+    python release/release.py outlines <build>           the id of each of its regions and its outlines, one region a line
     python release/release.py check <file>               fails when the file does not fit in a release asset
     python release/release.py manifest <manifest.json>   puts the region into the manifest, keeping the others
     python release/release.py prune <tag prefix>         deletes the oldest dated releases of the region
@@ -48,10 +49,10 @@ BUILDS = ("tiles", "pois", "maps", "search")
 
 
 def of_build(regions, build):
-    """The regions that `build` makes data of: a region that names one build in `only` is left out of all others."""
+    """The regions that `build` makes data of: a region that names builds in `only` is left out of all others."""
     if build not in BUILDS:
         raise ReleaseError(f"There is no build {build!r}, only {', '.join(BUILDS)}")
-    return [region for region in regions if region.get("only", build) == build]
+    return [region for region in regions if build in region.get("only", BUILDS)]
 
 
 def selected(regions, build, wanted):
@@ -218,8 +219,12 @@ def main(arguments, env=os.environ):
         case ["regions", build, wanted]:
             print("regions=" + json.dumps(selected(all_regions(), build, wanted), ensure_ascii=False))
         case ["extracts", build]:
+            # The parts of a country have the same one.
+            for extract in dict.fromkeys(region["extract"] for region in of_build(all_regions(), build)):
+                print(extract)
+        case ["outlines", build]:
             for region in of_build(all_regions(), build):
-                print(region["id"], region["extract"])
+                print(region["id"], region.get("outline", region["extract"]))
         case ["check", path]:
             size, sha256 = check(path)
             print(f"{path} has {size} bytes")

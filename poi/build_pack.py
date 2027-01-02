@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 import osmium
 
@@ -52,6 +53,17 @@ def _bounds(locations):
         return None
     lats, lons = [loc.lat for loc in locations], [loc.lon for loc in locations]
     return [round(min(lats), 6), round(min(lons), 6), round(max(lats), 6), round(max(lons), 6)]
+
+
+def select(extract, output):
+    """
+    Writes an extract with only the POIs and the nodes and ways of them. To know where the ways are, osmium holds the position
+    of every node of a file in memory; for all those of Poland that is more than 10 GB.
+    """
+    with osmium.BackReferenceWriter(output, extract, overwrite=True) as writer:
+        for obj in osmium.FileProcessor(extract).with_filter(osmium.filter.KeyFilter(*taxonomy.KEYS)):
+            if taxonomy.classify(dict(obj.tags)):
+                writer.add(obj)
 
 
 def read_pois(extract):
@@ -166,7 +178,10 @@ def build(region, extract, output, cache=None, timestamp=None, fetch=wikidata.fe
     timestamp = timestamp or osm_timestamp(extract)
     if not timestamp:
         raise ValueError("The extract has no replication time stamp; pass --osm-timestamp")
-    pois = read_pois(extract)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(output))) as folder:
+        small = os.path.join(folder, "selected.osm.pbf")
+        select(extract, small)
+        pois = read_pois(small)
     print(f"{len(pois)} POIs in {extract}", flush=True)
     qids = {qid for qid in (qid_of(p["tags"]) for p in pois.values()) if qid}
     print(f"{len(qids)} Wikidata items", flush=True)
